@@ -29,6 +29,7 @@
     <select id="chain"><option value="">All chains</option></select>
   </label>
   <label class="check"><input id="watchlistOnly" type="checkbox"> Watchlist only</label>
+  <label class="check"><input id="topOnly" type="checkbox"> Top 10 only</label>
   <span class="count" id="count"></span>
 </nav>
 
@@ -46,6 +47,7 @@
             <th data-sort="name">Protocol</th>
             <th data-sort="tvl_usd" class="num">TVL</th>
             <th data-sort="change_7d" class="num">7d</th>
+            <th data-sort="dollar_change_7d" class="num">7d $ moved</th>
             <th data-sort="age_days" class="num">Age</th>
             <th data-sort="implied_value_usd" class="num">Implied value</th>
             <th data-sort="multiple" class="num">× multiple</th>
@@ -74,7 +76,7 @@
         <tbody id="multipleRows"></tbody>
       </table>
     </div>
-    <p class="note">Multiples come from this snapshot's own live-token protocols: the median market-cap / TVL of the live names in each category (four or more names), else the whole market's median. Nothing here names a protocol in advance; the same function prices every row.</p>
+    <p class="note">Multiples come from this snapshot's own live-token protocols: each category's median market-cap / TVL, shrunk toward the whole market's median (weight 8) so a thin category borrows the market's price instead of inheriting one noisy name. Nothing here names a protocol in advance; the same function prices every row.</p>
   </section>
 
   <section class="panel" aria-label="Live tokens">
