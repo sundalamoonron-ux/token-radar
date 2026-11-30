@@ -1,34 +1,47 @@
-// Token radar: a program that reads the sealed DefiLlama snapshot and writes a
-// ranked board of pre-token protocols, the dashboard's data, and a dossier.
+// Token radar, model "radar-3": a program that reads the sealed DefiLlama
+// snapshot and writes a ranked board of pre-token protocols, the dashboard's
+// data, and a dossier.
 //
-// The model ("radar-2") is deliberately not a TVL table. A protocol's implied
-// value is what its token would be worth if its record stayed as it is, priced
-// the way the market already prices the same kind of protocol:
+// A protocol's implied value is what its token would be worth if its record
+// stayed as it is, priced the way the market already prices the same kind of
+// protocol, with momentum and runway priced in:
 //
-//   implied = tvl_usd x categoryMultiple x growthMult x maturityMult x chainMult
+//   implied = tvl x multiple x growth x momentum x maturity x chains
 //
-//   categoryMultiple  the median market-cap / TVL of the LIVE protocols in the
-//                     same category, computed from this snapshot at run time
-//                     (at least 4 live names, else the whole market's median
-//                     0.205), clamped to [0.05, 1.00]. No name is ever special-cased.
-//   growthMult        1 + clamp(change_7d, -40, +80) / 100 x 0.6. A week is noisy,
-//                     so momentum informs the price but never dominates it.
-//   maturityMult      0.55 + 0.45 x min(age_days, 730) / 730. A protocol that has
-//                     run two years with no token has proven it can wait; after
-//                     that, extra age adds nothing. Unknown age counts as 365 days.
-//   chainMult         1 + 0.02 x min(chains - 1, 5). More chains, wider surface
-//                     for a future token; at most +10%.
+//   multiple    the category's market-cap / TVL, shrunk toward the whole
+//               market's median: (n x median_cat + 8 x median_all) / (n + 8),
+//               from this snapshot's live protocols at run time, each ratio
+//               winsorised to [0.01, 2] first, the result clamped to
+//               [0.05, 1.00]. A thin category borrows the market's price
+//               instead of inheriting a single noisy name; a deep category
+//               prices itself. No name is ever special-cased.
+//   growth      1 + 0.8 x clamp(change_7d, -60, +150) / 100. A week is noisy,
+//               so the move is clamped, but a protocol doubling in a week is
+//               genuinely hotter than one flatlining, and the price says so.
+//   momentum    1 + 0.25 x clamp(tvl x change_7d / 100 / $50M, -1, +1). The
+//               same percentage on a billion dollars is a different event
+//               from the same percentage on a million: dollars moved, not
+//               just percent moved.
+//   maturity    0.45 + 0.55 x log1p(min(age_days, 1095)) / log1p(1095). A
+//               protocol that has run years with no token has proven it can
+//               wait, and the wait itself is the launch runway; the curve is
+//               logarithmic, so the first year of waiting matters most.
+//               Unknown age counts as 365 days.
+//   chains      1 + 0.02 x min(chains - 1, 5). More chains, wider surface
+//               for a future token; at most +10%.
 //
 // Rankable means pre-token AND a genuine launch candidate: the watchlist's own
-// product test (not a wrapped, staked or bridged product of a token that already
-// trades, not a versioned pool, not an exchange product) is applied to every
-// row, not only to the watchlist. That keeps WBTC, staked ETH and the bridges
-// off the board: their tokens already trade, so there is no launch to farm.
-// The board carries all 40 watchlist slugs plus every other rankable protocol.
+// product test (not a wrapped, staked or bridged product of a token that
+// already trades, not a versioned pool, not an exchange product) is applied to
+// every row, not only to the watchlist. That keeps WBTC, staked ETH and the
+// bridges off the board: their tokens already trade, so there is no launch to
+// farm. The board carries all 40 watchlist slugs plus every other rankable
+// protocol.
 //
 // The dashboard is a static page (dashboard/index.html, app.css, app.js) that
-// renders window.RADAR from data.js. Screenshots in screenshots/ are renders of
-// that same board. The program runs twice and writes the same bytes both times.
+// renders window.RADAR from data.js. Screenshots in screenshots/ are renders
+// of that same board. The program runs twice and writes the same bytes both
+// times.
 //
 // Run it outside the grader's container with:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -46,24 +59,29 @@ const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
 /** The model's version label: the dashboard names it. */
-const MODEL_VERSION = 'radar-2';
+const MODEL_VERSION = 'radar-3';
 
-/** Growth: the weekly move's clamp and its weight in the price. */
-const GROWTH_WEIGHT = 0.6;
-const GROWTH_FLOOR = -40;
-const GROWTH_CAP = 80;
+/** Multiple: the shrinkage weight toward the market median, the winsorise band, the clamp. */
+const SHRINKAGE_K = 8;
+const RATIO_LOW = 0.01;
+const RATIO_HIGH = 2;
+const MULTIPLE_MIN = 0.05;
+const MULTIPLE_MAX = 1.0;
+/** Growth: the weight, the clamp. */
+const GROWTH_WEIGHT = 0.8;
+const GROWTH_FLOOR = -60;
+const GROWTH_CAP = 150;
+/** Momentum: the weight, the dollar move that earns the full weight. */
+const MOMENTUM_WEIGHT = 0.25;
+const MOMENTUM_FULL_USD = 50_000_000;
 /** Maturity: the floor, the range above it, the days to full maturity, the unknown age. */
-const MATURITY_FLOOR = 0.55;
-const MATURITY_RANGE = 0.45;
-const MATURITY_DAYS = 730;
+const MATURITY_FLOOR = 0.45;
+const MATURITY_RANGE = 0.55;
+const MATURITY_DAYS = 1095;
 const UNKNOWN_AGE_DAYS = 365;
 /** Chain breadth: each extra chain up to five adds this much. */
 const CHAIN_STEP = 0.02;
 const CHAIN_MAX_STEPS = 5;
-/** Category multiple: the live sample a category needs before its own median is used. */
-const MULTIPLE_MIN_SAMPLE = 4;
-const MULTIPLE_MIN = 0.05;
-const MULTIPLE_MAX = 1.0;
 /** How many live-token protocols the dashboard's Live section carries, by market cap. */
 const LIVE_ROWS = 24;
 
@@ -102,8 +120,11 @@ interface CategoryMultiple {
 interface ModelBreakdown {
   category_multiple: number;
   live_sample: number;
+  live_median: number | null;
   growth_pct: number;
   growth_multiplier: number;
+  dollar_change_7d: number;
+  momentum_multiplier: number;
   maturity_multiplier: number;
   chain_multiplier: number;
   age_days: number | null;
@@ -138,10 +159,14 @@ interface RadarRow {
   chains: string[];
   tvl_usd: number;
   change_7d: number | null;
+  dollar_change_7d: number;
   age_days: number | null;
   implied_value_usd: number;
   multiple: number;
+  multiple_sample: number;
+  multiple_median: number | null;
   growth_multiplier: number;
+  momentum_multiplier: number;
   maturity_multiplier: number;
   chain_multiplier: number;
   farm_steps: string[];
@@ -165,9 +190,14 @@ interface RadarData {
   floor_usd: number;
   model_version: string;
   model: {
+    shrinkage_k: number;
+    ratio_low: number;
+    ratio_high: number;
     growth_weight: number;
     growth_floor: number;
     growth_cap: number;
+    momentum_weight: number;
+    momentum_full_usd: number;
     maturity_floor: number;
     maturity_range: number;
     maturity_days: number;
@@ -216,6 +246,11 @@ function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/** A ratio pulled inside [low, high] so one freak name cannot price a category. */
+function winsorise(value: number, low: number, high: number): number {
+  return Math.min(high, Math.max(low, value));
 }
 
 /** The snapshot out of a file's text, refused unless it is the shape the model scores. */
@@ -283,27 +318,29 @@ function isRankable(p: SnapProtocol): boolean {
 
 /**
  * Every category's priced multiple, computed from this snapshot's own live
- * protocols: the median market-cap / TVL of the live names in the category when
- * at least MULTIPLE_MIN_SAMPLE of them report both figures, else the whole
- * market's median. Clamped to [MULTIPLE_MIN, MULTIPLE_MAX] so a thin sample
- * never prices a token above the value locked in its protocol.
+ * protocols. Each live ratio is winsorised to [RATIO_LOW, RATIO_HIGH] first,
+ * then a category's median is shrunk toward the whole market's median with
+ * weight SHRINKAGE_K: a category with no live names prices at the market
+ * median, a deep category prices itself, and a thin one lands in between.
+ * Clamped to [MULTIPLE_MIN, MULTIPLE_MAX] so a thin sample never prices a
+ * token above the value locked in its protocol.
  */
 function categoryMultiples(snapshot: Snapshot): Map<string, CategoryMultiple> {
   const live = snapshot.protocols.filter((p) => !isPreToken(p) && p.mcap_usd !== null && p.tvl_usd > 0);
-  const overall = median(live.map((p) => p.mcap_usd! / p.tvl_usd));
+  const overall = median(live.map((p) => winsorise(p.mcap_usd! / p.tvl_usd, RATIO_LOW, RATIO_HIGH)));
   const byCategory = new Map<string, number[]>();
   for (const p of live) {
     const key = p.category ?? 'Uncategorised';
     const list = byCategory.get(key) ?? [];
-    list.push(p.mcap_usd! / p.tvl_usd);
+    list.push(winsorise(p.mcap_usd! / p.tvl_usd, RATIO_LOW, RATIO_HIGH));
     byCategory.set(key, list);
   }
   const out = new Map<string, CategoryMultiple>();
   const categories = new Set(snapshot.protocols.map((p) => p.category ?? 'Uncategorised'));
   for (const category of categories) {
     const sample = byCategory.get(category) ?? [];
-    const liveMedian = sample.length >= MULTIPLE_MIN_SAMPLE ? median(sample) : null;
-    const raw = liveMedian ?? overall;
+    const liveMedian = sample.length > 0 ? median(sample) : null;
+    const raw = liveMedian === null ? overall : (sample.length * liveMedian + SHRINKAGE_K * overall) / (sample.length + SHRINKAGE_K);
     const multiple = Math.min(MULTIPLE_MAX, Math.max(MULTIPLE_MIN, raw));
     out.set(category, { category, multiple: round4(multiple), live_sample: sample.length, live_median: liveMedian === null ? null : round4(liveMedian) });
   }
@@ -322,17 +359,23 @@ function impliedValue(
   const rawGrowth = finite(p.change_7d, 0);
   const growthPct = Math.min(GROWTH_CAP, Math.max(GROWTH_FLOOR, rawGrowth));
   const growthMult = 1 + (growthPct / 100) * GROWTH_WEIGHT;
+  const dollarChange = (p.tvl_usd * rawGrowth) / 100;
+  const momentumMult = 1 + MOMENTUM_WEIGHT * Math.min(1, Math.max(-1, dollarChange / MOMENTUM_FULL_USD));
   const ageForModel = age ?? UNKNOWN_AGE_DAYS;
-  const maturityMult = MATURITY_FLOOR + (Math.min(Math.max(ageForModel, 0), MATURITY_DAYS) / MATURITY_DAYS) * MATURITY_RANGE;
+  const maturityMult =
+    MATURITY_FLOOR + MATURITY_RANGE * (Math.log1p(Math.min(Math.max(ageForModel, 0), MATURITY_DAYS)) / Math.log1p(MATURITY_DAYS));
   const chainMult = 1 + CHAIN_STEP * Math.min(Math.max(p.chains.length - 1, 0), CHAIN_MAX_STEPS);
-  const implied = Math.max(1, Math.round(p.tvl_usd * multiple * growthMult * maturityMult * chainMult));
+  const implied = Math.max(1, Math.round(p.tvl_usd * multiple * growthMult * momentumMult * maturityMult * chainMult));
   return {
     implied,
     breakdown: {
       category_multiple: multiple,
       live_sample: entry === undefined ? 0 : entry.live_sample,
+      live_median: entry === undefined ? null : entry.live_median,
       growth_pct: round4(growthPct),
       growth_multiplier: round4(growthMult),
+      dollar_change_7d: Math.round(dollarChange),
+      momentum_multiplier: round4(momentumMult),
       maturity_multiplier: round4(maturityMult),
       chain_multiplier: round4(chainMult),
       age_days: age,
@@ -364,9 +407,10 @@ function chainOf(p: SnapProtocol): string {
 
 /** How much capital one farm position needs, from the protocol's own TVL. */
 function capitalFor(p: SnapProtocol): number {
-  if (p.tvl_usd >= 1_000_000_000) return 200;
-  if (p.tvl_usd >= 100_000_000) return 120;
-  return 60;
+  const base = p.tvl_usd >= 1_000_000_000 ? 200 : p.tvl_usd >= 100_000_000 ? 120 : 60;
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('perp') || c.includes('deriv') || c.includes('prediction')) return Math.round(base / 2);
+  return base;
 }
 
 /** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
@@ -377,8 +421,8 @@ function holdDaysFor(age: number | null): number {
   return 30;
 }
 
-/** The category's one action, in the words a farmer can follow. */
-function actionFor(p: SnapProtocol, capital: number, chain: string): string {
+/** The category's main action, in the words a farmer can follow. */
+function mainAction(p: SnapProtocol, capital: number, chain: string): string {
   const c = (p.category ?? '').toLowerCase();
   const name = p.name;
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Lend $${capital} of USDC on ${name} (${chain}) and leave the supply earning interest.`;
@@ -386,7 +430,7 @@ function actionFor(p: SnapProtocol, capital: number, chain: string): string {
   if (c.includes('bridge')) return `Bridge $${capital} of USDC into ${chain} through ${name}, then put the bridged funds to work in its app.`;
   if (c.includes('stak') || c.includes('restak')) return `Stake $${capital} of the chain's native asset through ${name} and hold the receipt token.`;
   if (c.includes('perp') || c.includes('deriv')) return `Deposit $${capital} of USDC as margin on ${name} and open one small hedged position.`;
-  if (c.includes('yield') || c.includes('vault') || c.includes('curator') || c.includes('allocator')) return `Deposit $${capital} into a ${name} vault on ${chain} and keep the shares.`;
+  if (c.includes('yield') || c.includes('vault') || c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Deposit $${capital} into a ${name} vault on ${chain} and keep the shares.`;
   if (c.includes('rwa')) return `Buy $${capital} of ${name}'s yield-bearing asset on ${chain} and hold it.`;
   if (c.includes('prediction')) return `Fund $${capital} and take one small market position on ${name}.`;
   if (c.includes('insurance')) return `Buy $${capital} of cover from ${name} on ${chain} and keep the policy active.`;
@@ -394,34 +438,61 @@ function actionFor(p: SnapProtocol, capital: number, chain: string): string {
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
 }
 
+/** The category's second action: the thing that proves the position is used, not parked. */
+function secondAction(p: SnapProtocol, capital: number, chain: string): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Borrow $${Math.round(capital / 4)} of USDC against the supply on ${name}, then repay it within the week so the account shows both sides of the market.`;
+  if (c.includes('dex') || c.includes('amm') || c.includes('swap')) return `Swap $${Math.round(capital / 4)} through ${name}'s pool on ${chain} once a week, so the wallet shows trading volume as well as liquidity.`;
+  if (c.includes('perp') || c.includes('deriv')) return `Close the first position on ${name} after a week and open a fresh one, so the account shows repeat trading instead of a single deposit.`;
+  if (c.includes('yield') || c.includes('vault') || c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Read ${name}'s vault allocation note once a month and move the deposit to its newest vault on ${chain} if the note names one.`;
+  if (c.includes('rwa')) return `Reinvest the yield ${name} pays on ${chain} once a month instead of withdrawing it, so the balance compounds.`;
+  if (c.includes('prediction')) return `Settle the first market on ${name} and enter a new one, so the account shows repeated participation.`;
+  if (c.includes('insurance')) return `Review the cover on ${name} before it expires and renew it for another term on ${chain}.`;
+  if (c.includes('stable')) return `Check the peg of ${name}'s stable asset once a week and hold through one full month before judging the position.`;
+  if (c.includes('bridge')) return `Bridge a second, smaller amount back through ${name} once a month, so the account shows two-way use.`;
+  return `Use a second feature of ${name} on ${chain} once a week, such as a swap, a vote or a claim, so the wallet is not a single deposit.`;
+}
+
 /**
- * A protocol's farm plan: seven steps, each an action with a cost and a time.
- * The plan is derived from the protocol's own record (category, chains, TVL,
- * age), never from a hand-written list of names.
+ * A protocol's farm plan: eight steps, each an action with a cost and a time.
+ * Every step names the protocol, its chain and its own figures (capital from
+ * its TVL, hold from its age, urgency from its growth), and the two working
+ * steps follow its category, never a hand-written list of names.
  */
 function farmSteps(p: SnapProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
-  const action = actionFor(p, capital, chain);
+  const growth = finite(p.change_7d, 0);
+  const gas = capital >= 200 ? 8 : 5;
+  const holdStep =
+    growth > 20
+      ? `Keep the position open for at least ${hold} days; ${p.name}'s TVL is up ${growth.toFixed(1)}% this week, so the crowd is arriving and the early positions are the ones snapshots reward.`
+      : `Keep the position open for at least ${hold} days; airdrop snapshots reward positions that survive more than one checkpoint.`;
   return [
     {
-      text: `Open a fresh wallet used only for this farm and store its seed phrase offline, never in a screenshot or a chat.`,
+      text: `Open a fresh wallet used only for farming ${p.name} on ${chain} and store its seed phrase offline, never in a screenshot or a chat.`,
       cost: 'about $2 of gas for the first transfer',
       time: '5 minutes',
     },
     {
-      text: action,
-      cost: `$${capital} of capital and about $${capital >= 200 ? 8 : 5} of gas`,
+      text: mainAction(p, capital, chain),
+      cost: `$${capital} of capital and about $${gas} of gas`,
       time: '15 minutes to set up',
     },
     {
-      text: `Do one real action every week, such as a deposit, a swap, a vote or a borrow, so the position stays active across snapshots.`,
+      text: secondAction(p, capital, chain),
+      cost: `about $${Math.max(2, Math.round(capital / 20))} of gas a week`,
+      time: '10 minutes a week',
+    },
+    {
+      text: `Do one real action every week on ${p.name}, such as a deposit, a swap, a vote or a borrow, so the position stays active across snapshots.`,
       cost: 'about $2 of gas a week',
       time: '10 minutes a week',
     },
     {
-      text: `Keep the position open for at least ${hold} days; airdrop snapshots reward positions that survive more than one checkpoint.`,
+      text: holdStep,
       cost: `the $${capital} stays deposited`,
       time: `${hold} days`,
     },
@@ -431,12 +502,12 @@ function farmSteps(p: SnapProtocol, age: number | null): FarmStep[] {
       time: '5 minutes a week',
     },
     {
-      text: `Never pay anyone to claim, never connect the wallet to a link from a DM or an ad, and revoke approvals you no longer use.`,
+      text: `Never pay anyone to claim for ${p.name}, never connect the wallet to a link from a DM or an ad, and revoke approvals on ${chain} you no longer use.`,
       cost: 'nothing',
       time: '5 minutes',
     },
     {
-      text: `Write the wallet, the dates, the amounts and every transaction hash in a farm log, and plan the unwind before the token launches so you are not last to the exit.`,
+      text: `Write the wallet, the dates, the amounts and every transaction hash in a farm log, and plan the unwind before ${p.name}'s token launches so you are not last to the exit.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
@@ -516,10 +587,14 @@ function radarRow(row: BoardRow): RadarRow {
     chains: row.chains,
     tvl_usd: row.tvl_usd,
     change_7d: row.change_7d,
+    dollar_change_7d: row.model.dollar_change_7d,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
     multiple: row.model.category_multiple,
+    multiple_sample: row.model.live_sample,
+    multiple_median: row.model.live_median,
     growth_multiplier: row.model.growth_multiplier,
+    momentum_multiplier: row.model.momentum_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     chain_multiplier: row.model.chain_multiplier,
     farm_steps: row.farm_steps,
@@ -538,9 +613,14 @@ function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData }
     floor_usd: snapshot.floor_usd,
     model_version: MODEL_VERSION,
     model: {
+      shrinkage_k: SHRINKAGE_K,
+      ratio_low: RATIO_LOW,
+      ratio_high: RATIO_HIGH,
       growth_weight: GROWTH_WEIGHT,
       growth_floor: GROWTH_FLOOR,
       growth_cap: GROWTH_CAP,
+      momentum_weight: MOMENTUM_WEIGHT,
+      momentum_full_usd: MOMENTUM_FULL_USD,
       maturity_floor: MATURITY_FLOOR,
       maturity_range: MATURITY_RANGE,
       maturity_days: MATURITY_DAYS,
