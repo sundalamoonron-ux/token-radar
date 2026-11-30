@@ -1,14 +1,15 @@
 /* Token Radar dashboard: one dark page, no framework, no network. */
 
 :root {
-  --ink: #0d1526;
-  --panel: #131e33;
-  --panel-2: #182740;
-  --line: #26364f;
-  --text: #e8eef7;
-  --muted: #93a5c0;
-  --faint: #64748f;
+  --ink: #0c1424;
+  --panel: #121d32;
+  --panel-2: #17263f;
+  --line: #25354e;
+  --text: #e9eff8;
+  --muted: #94a6c1;
+  --faint: #5f7089;
   --amber: #f2b544;
+  --amber-dim: #8a6d2b;
   --teal: #35d0ba;
   --red: #f26d6d;
   --green: #4ade80;
@@ -30,9 +31,9 @@ body {
   gap: 16px 32px;
   align-items: flex-end;
   justify-content: space-between;
-  padding: 28px 28px 20px;
+  padding: 26px 28px 18px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(180deg, #101b31 0%, var(--ink) 100%);
+  background: linear-gradient(180deg, #0f1a30 0%, var(--ink) 100%);
 }
 
 .brand { display: flex; gap: 14px; align-items: center; }
@@ -70,7 +71,7 @@ h1 { margin: 0; font-size: 30px; letter-spacing: 0.4px; }
   flex-wrap: wrap;
   gap: 12px 16px;
   align-items: end;
-  padding: 16px 28px;
+  padding: 14px 28px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
@@ -81,22 +82,22 @@ h1 { margin: 0; font-size: 30px; letter-spacing: 0.4px; }
   border: 1px solid var(--line);
   color: var(--text);
   border-radius: 7px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   font-size: 14px;
-  min-width: 180px;
+  min-width: 170px;
 }
 
-.check { display: flex; gap: 7px; align-items: center; font-size: 14px; padding-bottom: 8px; }
+.check { display: flex; gap: 7px; align-items: center; font-size: 14px; padding-bottom: 7px; }
 .check input { accent-color: var(--amber); width: 16px; height: 16px; }
-.count { margin-left: auto; color: var(--muted); font-size: 13px; padding-bottom: 8px; }
+.count { margin-left: auto; color: var(--muted); font-size: 13px; padding-bottom: 7px; }
 
-main { padding: 20px 28px 8px; display: flex; flex-direction: column; gap: 20px; }
+main { padding: 18px 28px 8px; display: flex; flex-direction: column; gap: 18px; }
 
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 18px 20px;
+  padding: 16px 20px;
 }
 
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -106,16 +107,17 @@ main { padding: 20px 28px 8px; display: flex; flex-direction: column; gap: 20px;
 .method { color: var(--text); font-size: 14px; margin: 10px 0 14px; }
 .method code { background: var(--panel-2); padding: 1px 6px; border-radius: 5px; font-size: 13px; }
 
-.table-wrap { overflow-x: auto; margin-top: 12px; }
+.table-wrap { overflow-x: auto; margin-top: 10px; }
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 thead th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px; cursor: pointer; user-select: none; }
 thead th:hover { color: var(--text); }
 tbody tr { cursor: pointer; }
 tbody tr:hover { background: var(--panel-2); }
 tbody tr.selected { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--amber); }
+tbody tr.top3 td:first-child { color: var(--amber); font-weight: 800; }
 td.name b { display: block; font-size: 14px; }
 td.name span { color: var(--faint); font-size: 12px; }
 td.value { font-weight: 700; color: var(--amber); font-variant-numeric: tabular-nums; }
@@ -140,6 +142,8 @@ td.value { font-weight: 700; color: var(--amber); font-variant-numeric: tabular-
 .detail h3 { margin: 18px 0 8px; font-size: 15px; }
 .math { background: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.9; overflow-x: auto; }
 .math b { color: var(--amber); }
+.peers { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+.peers b { color: var(--text); }
 .steps { margin: 6px 0 0; padding-left: 20px; }
 .steps li { margin: 8px 0; }
 .steps li::marker { color: var(--amber); font-weight: 700; }
