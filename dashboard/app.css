@@ -165,3 +165,26 @@ footer p { margin: 4px 0; }
   .meta div { text-align: left; }
   .count { margin-left: 0; }
 }
+
+/* Integrity strip: what the radar read, what it ranked, what it set aside, and how the model was checked. */
+.strip {
+  padding: 12px 28px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.strip-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.strip-line b { color: var(--amber); font-size: 16px; margin-right: 3px; }
+.strip-check { margin: 7px 0 0; color: var(--teal); font-size: 13px; }
+
+.chip.early { color: var(--muted); }
+
+.verdict { color: var(--text); font-size: 14px; background: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.verdict b { color: var(--amber); }
