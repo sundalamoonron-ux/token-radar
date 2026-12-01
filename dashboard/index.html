@@ -18,6 +18,11 @@
   <dl class="meta" id="meta"></dl>
 </header>
 
+<section class="strip" aria-label="Integrity strip">
+  <div class="strip-line" id="integrity"></div>
+  <p class="strip-check" id="modelCheck"></p>
+</section>
+
 <nav class="controls" aria-label="Filter the board">
   <label class="field">Search
     <input id="q" type="search" placeholder="Name or slug…" autocomplete="off">
@@ -29,6 +34,7 @@
     <select id="chain"><option value="">All chains</option></select>
   </label>
   <label class="check"><input id="watchlistOnly" type="checkbox"> Watchlist only</label>
+  <label class="check"><input id="earlyOnly" type="checkbox"> Early finds only</label>
   <label class="check"><input id="topOnly" type="checkbox"> Top 10 only</label>
   <span class="count" id="count"></span>
 </nav>
@@ -50,6 +56,8 @@
             <th data-sort="dollar_change_7d" class="num">7d $ moved</th>
             <th data-sort="age_days" class="num">Age</th>
             <th data-sort="implied_value_usd" class="num">Implied value</th>
+            <th data-sort="odds" class="num">Launch odds</th>
+            <th data-sort="net_per_hour_usd" class="num">Farm $/h</th>
             <th data-sort="multiple" class="num">× multiple</th>
           </tr>
         </thead>
@@ -79,6 +87,29 @@
     <p class="note">Multiples come from this snapshot's own live-token protocols: each category's median market-cap / TVL, shrunk toward the whole market's median (weight 8) so a thin category borrows the market's price instead of inheriting one noisy name. Nothing here names a protocol in advance; the same function prices every row.</p>
   </section>
 
+  <section class="panel" aria-label="Model check">
+    <div class="panel-head"><h2>Model check — held out twice</h2></div>
+    <p class="hint">Every term is kept only because it passed two held-out tests on this snapshot. The fit is trained on one half of the protocols (split by a hash of the slug) and scored on the other half, then the halves swap. A term that does not beat the simpler model on both folds is dropped — the chain term and the old log-age maturity curve both failed, so neither is in the model.</p>
+    <div class="table-wrap">
+      <table id="validation">
+        <thead><tr><th>Value terms</th><th class="num">Fold 0 log error</th><th class="num">Fold 1 log error</th><th class="num">Mean</th><th>Kept?</th></tr></thead>
+        <tbody id="validationRows"></tbody>
+      </table>
+    </div>
+    <p class="note" id="oddsCheck"></p>
+  </section>
+
+  <section class="panel" aria-label="Accounted for">
+    <div class="panel-head"><h2>Every protocol accounted for</h2></div>
+    <p class="hint">No protocol in the snapshot is ignored: each one is ranked, set aside as already trading, or set aside as a wrapped, staked, bridged or versioned product whose token already trades.</p>
+    <div class="table-wrap">
+      <table id="accounting">
+        <thead><tr><th>Where it went</th><th class="num">Protocols</th><th>Detail</th></tr></thead>
+        <tbody id="accountingRows"></tbody>
+      </table>
+    </div>
+  </section>
+
   <section class="panel" aria-label="Live tokens">
     <div class="panel-head"><h2>Already trading — the market's own values</h2></div>
     <p class="hint">These protocols already have a token, so the board never ranks them. Their market caps are shown here, not a model's claim.</p>
@@ -93,7 +124,7 @@
 
 <footer>
   <p id="source"></p>
-  <p>Implied values are this radar's own claim, never the market's: a token's real price is whatever buyers pay when — and if — it launches.</p>
+  <p>Implied values are this radar's own claim, never the market's: a token's real price is whatever buyers pay when — and if — it launches. Launch odds are a base rate from the peers' record, never a prediction that a token will launch.</p>
 </footer>
 
 <script src="../data.js"></script>
