@@ -58,7 +58,7 @@
             <th data-sort="implied_value_usd" class="num">Implied value</th>
             <th data-sort="odds" class="num">Launch odds</th>
             <th data-sort="net_per_hour_usd" class="num">Farm $/h</th>
-            <th data-sort="multiple" class="num">× multiple</th>
+            <th data-sort="effective_multiple" class="num">× multiple</th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
@@ -97,6 +97,7 @@
       </table>
     </div>
     <p class="note" id="oddsCheck"></p>
+    <p class="note" id="walkForward"></p>
   </section>
 
   <section class="panel" aria-label="Accounted for">
@@ -106,6 +107,17 @@
       <table id="accounting">
         <thead><tr><th>Where it went</th><th class="num">Protocols</th><th>Detail</th></tr></thead>
         <tbody id="accountingRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Set aside, priced">
+    <div class="panel-head"><h2>Set aside — priced, not ranked</h2></div>
+    <p class="hint">These pre-token protocols fail the product test, so the board never ranks them — but each one is still priced at what it would be worth if it were rankable, with the reason it is set aside. The biggest would-be value on the page, WBTC, is a wrapped product of a token that already trades, so there is no launch to farm.</p>
+    <div class="table-wrap">
+      <table id="setAside">
+        <thead><tr><th>Protocol</th><th class="num">TVL</th><th class="num">Would-be value</th><th class="num">Launch odds</th><th>Why set aside</th></tr></thead>
+        <tbody id="setAsideRows"></tbody>
       </table>
     </div>
   </section>
