@@ -144,6 +144,9 @@ td.value { font-weight: 700; color: var(--amber); font-variant-numeric: tabular-
 .math b { color: var(--amber); }
 .peers { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
 .peers b { color: var(--text); }
+.peerList { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; }
+.peerList li { margin: 6px 0; }
+.peerList b { color: var(--text); }
 .steps { margin: 6px 0 0; padding-left: 20px; }
 .steps li { margin: 8px 0; }
 .steps li::marker { color: var(--amber); font-weight: 700; }
