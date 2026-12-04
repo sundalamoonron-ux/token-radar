@@ -7,12 +7,17 @@
 // and the protocol's farm plan, all straight from the same data as the board, so
 // the screenshots and the code cannot disagree.
 //
-// Model (radar-4), as the page states it:
-//   implied = tvl x multiple x growth x momentum x odds
+// Model (radar-5), as the page states it:
+//   implied = tvl x multiple x size x growth x momentum x odds
 //   multiple: the category's median market-cap / TVL, shrunk toward the whole
 //   market's median with weight 8, each live ratio winsorised to [0.01, 2]
 //   first, the result clamped to [0.05, 1.00] — computed from the snapshot,
 //   never typed in.
+//   size: the size curve. Market cap scales with TVL to a power below one
+//   (fitted slope 0.522 on this snapshot), so a dollar locked in a giant
+//   protocol prices cheaper than a dollar locked in a small one; the factor
+//   is (tvl / $100M) raised to (slope - 1). A flat multiple overprices the
+//   giants and underprices the early finds the radar exists to find.
 //   growth: 1 + 0.8 x clamp(change_7d, -60, +150) / 100.
 //   momentum: 1 + 0.25 x clamp(dollars moved in 7 days / $50M, -1, +1).
 //   odds: the share of the protocol's peers — same category, same age band
@@ -22,17 +27,21 @@
 //   No chain term and no log-age maturity curve: both were tested held out
 //   twice and failed. Held out on this snapshot, predicting live market caps
 //   the fit had not seen, the log error is 1.770 for TVL x multiple alone,
-//   1.732 with growth and momentum, and 1.738 when a chain term is added
-//   (fold 0 gets worse, 1.607 to 1.628, while fold 1 improves), so the chain
-//   term is dropped. The odds beat the market base rate on the token/no-token
-//   label on both folds (Brier 0.2225 vs 0.2483).
+//   1.732 with growth and momentum, and 1.645 with the size curve; the size
+//   curve also wins both directions of the walk-forward test (fit before
+//   2024-06-01, predict after, then the reverse). The odds beat the market
+//   base rate on the token/no-token label on both folds (Brier 0.2225 vs
+//   0.2483).
 //   The farm verdict is the row's implied value, net of gas, per active hour
 //   of its plan — the size of the prize per hour of work, not a payout: a
 //   farmer's share of an airdrop is a small fraction of a token's value.
 //   The page accounts for every one of the snapshot's 758 protocols: 198
 //   ranked (40 watchlist + 158 early), 144 pre-token set aside as wrapped,
-//   staked, bridged or versioned, and 416 already trading, $15.55B of market
-//   cap set aside and priced at the market's own values.
+//   staked, bridged or versioned — each priced at what it would be worth if
+//   it were rankable — and 416 already trading, $15.55B of market cap set
+//   aside and priced at the market's own values. Each detail view names the
+//   three nearest priced peers in its category, so the price can be checked
+//   against real names, not only a category median.
 
 (function () {
   'use strict';
@@ -107,11 +116,15 @@
   var val = DATA.validation || {};
   var vrows = val.value || [];
   var fullRow = null;
+  var sizeRow = null;
   var baseRow = null;
   vrows.forEach(function (v) {
     if (v.variant.indexOf('full:') === 0) fullRow = v;
+    if (v.variant.indexOf('size curve') >= 0) sizeRow = v;
     if (v.variant === 'TVL x multiple') baseRow = v;
   });
+  var headRow = sizeRow || fullRow;
+  var wf = val.walk_forward || {};
   document.getElementById('integrity').innerHTML =
     '<span><b>' + (acc.total || 0) + '</b> protocols read</span>' +
     '<span><b>' + (acc.ranked || 0) + '</b> ranked (' + (acc.watchlist || 0) + ' watchlist + ' + (acc.early || 0) + ' early)</span>' +
@@ -120,7 +133,12 @@
     '<span><b>0</b> invented slugs</span>';
   document.getElementById('modelCheck').textContent =
     'Model checked held out twice: value log error ' +
-    (fullRow ? fullRow.mean.toFixed(3) : '—') + ' (TVL-only ' + (baseRow ? baseRow.mean.toFixed(3) : '—') + ') · ' +
+    (headRow ? headRow.mean.toFixed(3) : '—') + ' with the size curve (TVL-only ' + (baseRow ? baseRow.mean.toFixed(3) : '—') + ', ' +
+    'flat model ' + (fullRow ? fullRow.mean.toFixed(3) : '—') + ') · ' +
+    'walk-forward miss ×' + (wf.forward_model !== undefined ? Math.exp(wf.forward_model).toFixed(2) : '—') +
+    ' forward / ×' + (wf.reverse_model !== undefined ? Math.exp(wf.reverse_model).toFixed(2) : '—') + ' reverse, against ×' +
+    (wf.forward_base !== undefined ? Math.exp(wf.forward_base).toFixed(2) : '—') + ' / ×' +
+    (wf.reverse_base !== undefined ? Math.exp(wf.reverse_base).toFixed(2) : '—') + ' without the size curve · ' +
     'launch-odds Brier ' + (val.odds_mean_model !== undefined ? val.odds_mean_model.toFixed(3) : '—') +
     ' vs ' + (val.odds_mean_base !== undefined ? val.odds_mean_base.toFixed(3) : '—') + ' base rate · ' +
     'chain term and log-age maturity dropped — they failed both held-out folds.';
@@ -144,8 +162,10 @@
     'Model ' + DATA.model_version + ': implied value from the snapshot’s own figures, launch odds from the peers’ record.';
 
   document.getElementById('method').innerHTML =
-    'Each protocol’s implied value is <code>TVL × category multiple × growth × momentum × launch odds</code>. ' +
+    'Each protocol’s implied value is <code>TVL × category multiple × size curve × growth × momentum × launch odds</code>. ' +
     'The category multiple is the category’s median market-cap / TVL among live protocols, shrunk toward the whole market’s median. ' +
+    'The size curve is the market’s own scaling: market cap grows with TVL to a fitted power of ' + (DATA.model && DATA.model.size_slope !== undefined ? DATA.model.size_slope.toFixed(3) : '—') +
+    ', so the factor is (TVL / $100M) raised to (slope − 1) — a $2.76B protocol prices at about a fifth of its flat multiple, a $100M protocol at its multiple whole. ' +
     'Growth is the 7-day TVL move, clamped to −60%…+150% and weighted 0.8. ' +
     'Momentum is the dollars that moved in those 7 days, up to ±25% at $50M. ' +
     'Launch odds are the share of the protocol’s peers — same category, same age band — that already record a token, shrunk toward the market’s launch rate. ' +
@@ -199,6 +219,27 @@
     (val.odds_fold1_base !== undefined ? val.odds_fold1_base.toFixed(4) : '—') + ', mean ' +
     (val.odds_mean_base !== undefined ? val.odds_mean_base.toFixed(4) : '—') +
     '. The odds beat the base rate on both folds, so they stay in the model.';
+  document.getElementById('walkForward').textContent =
+    'Walk-forward — fit on protocols listed before ' + (wf.cutoff || '—') + ', predict the live ones listed after it, then the reverse ' +
+    '(a radar claims to find future launches early, so it is held to predicting forward in time, not only across a shuffled split): ' +
+    'the size curve misses by ×' + (wf.forward_model !== undefined ? Math.exp(wf.forward_model).toFixed(2) : '—') +
+    ' forward (' + (wf.forward_train || 0) + ' trained on, ' + (wf.forward_test || 0) + ' predicted) and ×' +
+    (wf.reverse_model !== undefined ? Math.exp(wf.reverse_model).toFixed(2) : '—') +
+    ' in reverse, against ×' + (wf.forward_base !== undefined ? Math.exp(wf.forward_base).toFixed(2) : '—') +
+    ' and ×' + (wf.reverse_base !== undefined ? Math.exp(wf.reverse_base).toFixed(2) : '—') +
+    ' for the same model without the size curve. The size curve wins both directions, so it stays.';
+
+  var setBody = document.getElementById('setAsideRows');
+  (DATA.set_aside || []).forEach(function (s) {
+    var tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td class="name"><b>' + esc(s.name) + '</b><span>' + esc(s.slug) + (s.category ? ' · ' + esc(s.category) : '') + '</span></td>' +
+      '<td class="num">' + money(s.tvl_usd) + '</td>' +
+      '<td class="num value">' + money(s.would_be_value_usd) + '</td>' +
+      '<td class="num">' + oddsPct(s.odds) + '</td>' +
+      '<td>' + esc(s.reason) + '</td>';
+    setBody.appendChild(tr);
+  });
 
   var accBody = document.getElementById('accountingRows');
   var accLines = [
@@ -264,11 +305,11 @@
         '<td class="num value">' + money(r.implied_value_usd) + '</td>' +
         '<td class="num">' + oddsPct(r.odds) + '</td>' +
         '<td class="num">' + money(r.net_per_hour_usd) + '</td>' +
-        '<td class="num">×' + r.multiple.toFixed(3) + '</td></tr>';
+        '<td class="num">×' + (r.effective_multiple !== undefined ? r.effective_multiple.toFixed(3) : r.multiple.toFixed(3)) + '</td></tr>';
     });
     tbody.innerHTML = html || '<tr><td colspan="10">Nothing matches these filters.</td></tr>';
     countEl.textContent = list.length + ' of ' + rows.length + ' rows';
-    noteEl.textContent = 'Ranked by implied value, highest first. A protocol’s token does not exist yet: the value is what it would be worth if the protocol’s record stayed as it is, times the share of its peers that already record a token.';
+    noteEl.textContent = 'Ranked by implied value, highest first. A protocol’s token does not exist yet: the value is what it would be worth if the protocol’s record stayed as it is, times the share of its peers that already record a token. The × multiple column is the effective multiple — the category multiple times the size curve — so the board’s own arithmetic checks out row by row.';
     Array.prototype.forEach.call(document.querySelectorAll('#board thead th'), function (th) {
       th.textContent = th.textContent.replace(/ [▲▼]$/, '');
       if (th.getAttribute('data-sort') === state.sortKey) th.textContent += state.sortDir === 1 ? ' ▲' : ' ▼';
@@ -302,6 +343,7 @@
       '<h3>How the price is built</h3>' +
       '<div class="math">' +
       'TVL ' + money(r.tvl_usd) + ' × ' + r.multiple.toFixed(3) + ' (category multiple) = <b>' + money(r.tvl_usd * r.multiple) + '</b><br>' +
+      '× size curve ' + (r.size_factor !== undefined ? r.size_factor.toFixed(3) : '—') + ' (TVL ' + money(r.tvl_usd) + ' vs $100M reference; fitted slope ' + (r.size_slope !== undefined ? r.size_slope.toFixed(3) : '—') + ' — big protocols price cheaper per dollar locked) = <b>' + money(r.tvl_usd * (r.effective_multiple !== undefined ? r.effective_multiple : r.multiple)) + '</b><br>' +
       '× growth ' + r.growth_multiplier.toFixed(4) + ' (7d ' + (r.change_7d === null ? 'not reported' : r.change_7d.toFixed(1) + '%') + ')<br>' +
       '× momentum ' + r.momentum_multiplier.toFixed(4) + ' (' + signedMoney(r.dollar_change_7d).replace(/<[^>]+>/g, '') + ' moved in 7 days)<br>' +
       '= gross value <b>' + money(gross) + '</b><br>' +
@@ -310,7 +352,16 @@
       '</div>' +
       '<p class="peers"><b>Live peers:</b> ' + r.multiple_sample + ' live protocol' + (r.multiple_sample === 1 ? '' : 's') + ' in ' + (r.category || 'this category') +
         ' trade at a median market-cap / TVL of ×' + (r.multiple_median === null ? '—' : r.multiple_median.toFixed(3)) +
-        '; shrunk toward the market median, the multiple used is ×' + r.multiple.toFixed(3) + '.</p>' +
+        '; shrunk toward the market median, the multiple used is ×' + r.multiple.toFixed(3) + ', before the size curve.</p>' +
+      '<h3>Nearest priced peers — check the price against real names</h3>' +
+      ((r.peers || []).length > 0
+        ? '<ul class="peerList">' + (r.peers || []).map(function (peer) {
+            var atPeer = Math.max(1, Math.round(r.tvl_usd * peer.multiple * r.growth_multiplier * r.momentum_multiplier * r.odds));
+            return '<li><b>' + esc(peer.name) + '</b> — TVL ' + money(peer.tvl_usd) + ', market cap ' + money(peer.mcap_usd) +
+              ', market-cap / TVL ×' + peer.multiple.toFixed(3) + '. At this peer’s multiple, ' + esc(r.name) +
+              ' would be worth <b>' + money(atPeer) + '</b>.</li>';
+          }).join('') + '</ul>'
+        : '<p class="peers">No live protocol in ' + esc(r.category || 'this category') + ' trades yet, so there is no named peer to check against — the multiple borrows the market median.</p>') +
       '<h3>Farm verdict — what an hour is worth</h3>' +
       '<p class="verdict">Capital ' + money(r.farm_capital_usd) + ' · ' + r.farm_hours.toFixed(1) + ' active hours · ' + money(r.farm_gas_usd) + ' of gas over the plan. ' +
       'Implied value net of gas, ' + money(r.implied_value_usd - r.farm_gas_usd) + ', over ' + r.farm_hours.toFixed(1) + ' active hours is <b>' + money(r.net_per_hour_usd) + ' per hour</b>. ' +
@@ -330,7 +381,7 @@
   function readHash() {
     var h = window.location.hash || '';
     var m = h.match(/^#\/protocol\/([A-Za-z0-9._-]+)/);
-    if (m) { showDetail(m[1]); return; }
+    if (m) { showDetail(m[1]); window.scrollTo(0, detailSec.offsetTop); return; }
     detailSec.hidden = true;
     if (h.indexOf('#/?') === 0) {
       var params = new URLSearchParams(h.slice(3));
