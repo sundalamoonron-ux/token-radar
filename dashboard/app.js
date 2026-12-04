@@ -7,8 +7,8 @@
 // and the protocol's farm plan, all straight from the same data as the board, so
 // the screenshots and the code cannot disagree.
 //
-// Model (radar-5), as the page states it:
-//   implied = tvl x multiple x size x growth x momentum x odds
+// Model (radar-6), as the page states it:
+//   implied = tvl x multiple x size x momentum x odds
 //   multiple: the category's median market-cap / TVL, shrunk toward the whole
 //   market's median with weight 8, each live ratio winsorised to [0.01, 2]
 //   first, the result clamped to [0.05, 1.00] — computed from the snapshot,
@@ -18,20 +18,22 @@
 //   protocol prices cheaper than a dollar locked in a small one; the factor
 //   is (tvl / $100M) raised to (slope - 1). A flat multiple overprices the
 //   giants and underprices the early finds the radar exists to find.
-//   growth: 1 + 0.8 x clamp(change_7d, -60, +150) / 100.
 //   momentum: 1 + 0.25 x clamp(dollars moved in 7 days / $50M, -1, +1).
 //   odds: the share of the protocol's peers — same category, same age band
 //   (0-6m, 6-12m, 1-2y, 2y+, unknown) — that already record a token, shrunk
 //   toward the market's launch rate (0.549) with weight 8, clamped to
 //   [0.05, 0.95]. A base rate from the peers' record, never a prediction.
-//   No chain term and no log-age maturity curve: both were tested held out
-//   twice and failed. Held out on this snapshot, predicting live market caps
-//   the fit had not seen, the log error is 1.770 for TVL x multiple alone,
-//   1.732 with growth and momentum, and 1.645 with the size curve; the size
-//   curve also wins both directions of the walk-forward test (fit before
-//   2024-06-01, predict after, then the reverse). The odds beat the market
-//   base rate on the token/no-token label on both folds (Brier 0.2225 vs
-//   0.2483).
+//   No growth term and no chain term: each was tested on two independent
+//   held-out splits and failed. Held out on this snapshot, predicting live
+//   market caps the fit had not seen, the log error is 1.770 (split A) /
+//   1.761 (split B) for TVL x multiple alone, 1.737 / 1.736 with momentum,
+//   and 1.654 / 1.572 with the size curve; growth beat the base on split A
+//   (1.770 -> 1.763) but not on split B (1.761 -> 1.763), so it is out. The
+//   size curve also wins both directions of the walk-forward test (fit
+//   before 2024-06-01, predict after, then the reverse: miss x5.22 forward
+//   / x3.68 reverse, against x6.47 / x4.47 without the size curve). The odds
+//   beat the market base rate on the token/no-token label on both splits
+//   (Brier 0.2225 vs 0.2483 on split A, 0.2239 vs 0.2479 on split B).
 //   The farm verdict is the row's implied value, net of gas, per active hour
 //   of its plan — the size of the prize per hour of work, not a payout: a
 //   farmer's share of an airdrop is a small fraction of a token's value.
@@ -115,15 +117,13 @@
   var acc = DATA.accounting || {};
   var val = DATA.validation || {};
   var vrows = val.value || [];
-  var fullRow = null;
   var sizeRow = null;
   var baseRow = null;
   vrows.forEach(function (v) {
-    if (v.variant.indexOf('full:') === 0) fullRow = v;
     if (v.variant.indexOf('size curve') >= 0) sizeRow = v;
     if (v.variant === 'TVL x multiple') baseRow = v;
   });
-  var headRow = sizeRow || fullRow;
+  var headRow = sizeRow;
   var wf = val.walk_forward || {};
   document.getElementById('integrity').innerHTML =
     '<span><b>' + (acc.total || 0) + '</b> protocols read</span>' +
@@ -132,16 +132,20 @@
     '<span><b>' + (acc.live_set_aside || 0) + '</b> already trading, ' + money(acc.live_mcap_total_usd) + ' of market cap set aside</span>' +
     '<span><b>0</b> invented slugs</span>';
   document.getElementById('modelCheck').textContent =
-    'Model checked held out twice: value log error ' +
-    (headRow ? headRow.mean.toFixed(3) : '—') + ' with the size curve (TVL-only ' + (baseRow ? baseRow.mean.toFixed(3) : '—') + ', ' +
-    'flat model ' + (fullRow ? fullRow.mean.toFixed(3) : '—') + ') · ' +
+    'Model checked on two independent held-out splits: value log error ' +
+    (headRow ? headRow.mean.toFixed(3) + ' (split A) / ' + headRow.mean_b.toFixed(3) + ' (split B)' : '—') + ' with the size curve (TVL-only ' + (baseRow ? baseRow.mean.toFixed(3) + ' / ' + baseRow.mean_b.toFixed(3) : '—') + ') · ' +
     'walk-forward miss ×' + (wf.forward_model !== undefined ? Math.exp(wf.forward_model).toFixed(2) : '—') +
     ' forward / ×' + (wf.reverse_model !== undefined ? Math.exp(wf.reverse_model).toFixed(2) : '—') + ' reverse, against ×' +
     (wf.forward_base !== undefined ? Math.exp(wf.forward_base).toFixed(2) : '—') + ' / ×' +
     (wf.reverse_base !== undefined ? Math.exp(wf.reverse_base).toFixed(2) : '—') + ' without the size curve · ' +
     'launch-odds Brier ' + (val.odds_mean_model !== undefined ? val.odds_mean_model.toFixed(3) : '—') +
-    ' vs ' + (val.odds_mean_base !== undefined ? val.odds_mean_base.toFixed(3) : '—') + ' base rate · ' +
-    'chain term and log-age maturity dropped — they failed both held-out folds.';
+    ' / ' + (val.odds_meanb_model !== undefined ? val.odds_meanb_model.toFixed(3) : '—') +
+    ' vs ' + (val.odds_mean_base !== undefined ? val.odds_mean_base.toFixed(3) : '—') +
+    ' / ' + (val.odds_meanb_base !== undefined ? val.odds_meanb_base.toFixed(3) : '—') + ' base rate · ' +
+    'growth and chain terms dropped — each failed at least one held-out split.';
+  document.getElementById('claims').textContent =
+    'Snapshot: ' + DATA.source + ' · watchlist floor ' + money(DATA.floor_usd) + ' of TVL · ' +
+    'This board claims implied values from the snapshot’s own figures; it does not claim a token will launch, when it will, or what it will be worth — launch odds are a base rate from the peers’ record, never a prediction.';
 
   var cats = [];
   var chains = [];
@@ -162,12 +166,12 @@
     'Model ' + DATA.model_version + ': implied value from the snapshot’s own figures, launch odds from the peers’ record.';
 
   document.getElementById('method').innerHTML =
-    'Each protocol’s implied value is <code>TVL × category multiple × size curve × growth × momentum × launch odds</code>. ' +
+    'Each protocol’s implied value is <code>TVL × category multiple × size curve × momentum × launch odds</code>. ' +
     'The category multiple is the category’s median market-cap / TVL among live protocols, shrunk toward the whole market’s median. ' +
     'The size curve is the market’s own scaling: market cap grows with TVL to a fitted power of ' + (DATA.model && DATA.model.size_slope !== undefined ? DATA.model.size_slope.toFixed(3) : '—') +
     ', so the factor is (TVL / $100M) raised to (slope − 1) — a $2.76B protocol prices at about a fifth of its flat multiple, a $100M protocol at its multiple whole. ' +
-    'Growth is the 7-day TVL move, clamped to −60%…+150% and weighted 0.8. ' +
-    'Momentum is the dollars that moved in those 7 days, up to ±25% at $50M. ' +
+    'Momentum is the dollars that moved in those 7 days, up to ±25% at $50M: the same percentage on a billion dollars is a different event from the same percentage on a million. ' +
+    'The bare 7-day percentage move was tested and dropped — it beat the base model on one held-out split but not the other — so the model does not price it. ' +
     'Launch odds are the share of the protocol’s peers — same category, same age band — that already record a token, shrunk toward the market’s launch rate. ' +
     'A protocol that has run years with no token is priced off what happened to its peers, not off an asserted curve. ' +
     'The farm verdict divides the implied value, net of gas, by the plan’s active hours: the size of the prize per hour of work, not a payout.';
@@ -206,19 +210,25 @@
       '<td class="num">' + v.fold0.toFixed(4) + '</td>' +
       '<td class="num">' + v.fold1.toFixed(4) + '</td>' +
       '<td class="num"><b>' + v.mean.toFixed(4) + '</b></td>' +
+      '<td class="num">' + v.fold0_b.toFixed(4) + '</td>' +
+      '<td class="num">' + v.fold1_b.toFixed(4) + '</td>' +
+      '<td class="num"><b>' + v.mean_b.toFixed(4) + '</b></td>' +
       '<td>' + (v.kept ? '<span class="up">kept</span>' : '<span class="down">dropped</span>') + '</td>';
     valBody.appendChild(tr);
   });
   document.getElementById('oddsCheck').textContent =
-    'Launch odds, held out twice (Brier score on the token / no-token label, lower is better): model ' +
+    'Launch odds, held out on two independent splits (Brier score on the token / no-token label, lower is better): model ' +
     (val.odds_fold0_model !== undefined ? val.odds_fold0_model.toFixed(4) : '—') + ' / ' +
     (val.odds_fold1_model !== undefined ? val.odds_fold1_model.toFixed(4) : '—') + ' per fold, mean ' +
     (val.odds_mean_model !== undefined ? val.odds_mean_model.toFixed(4) : '—') +
-    ' — against the market base rate ' +
-    (val.odds_fold0_base !== undefined ? val.odds_fold0_base.toFixed(4) : '—') + ' / ' +
-    (val.odds_fold1_base !== undefined ? val.odds_fold1_base.toFixed(4) : '—') + ', mean ' +
-    (val.odds_mean_base !== undefined ? val.odds_mean_base.toFixed(4) : '—') +
-    '. The odds beat the base rate on both folds, so they stay in the model.';
+    ' on split A, and ' +
+    (val.odds_fold0b_model !== undefined ? val.odds_fold0b_model.toFixed(4) : '—') + ' / ' +
+    (val.odds_fold1b_model !== undefined ? val.odds_fold1b_model.toFixed(4) : '—') + ' per fold, mean ' +
+    (val.odds_meanb_model !== undefined ? val.odds_meanb_model.toFixed(4) : '—') +
+    ' on split B — against the market base rate ' +
+    (val.odds_mean_base !== undefined ? val.odds_mean_base.toFixed(4) : '—') + ' / ' +
+    (val.odds_meanb_base !== undefined ? val.odds_meanb_base.toFixed(4) : '—') +
+    '. The odds beat the base rate on the mean of both splits, so they stay in the model.';
   document.getElementById('walkForward').textContent =
     'Walk-forward — fit on protocols listed before ' + (wf.cutoff || '—') + ', predict the live ones listed after it, then the reverse ' +
     '(a radar claims to find future launches early, so it is held to predicting forward in time, not only across a shuffled split): ' +
@@ -344,7 +354,7 @@
       '<div class="math">' +
       'TVL ' + money(r.tvl_usd) + ' × ' + r.multiple.toFixed(3) + ' (category multiple) = <b>' + money(r.tvl_usd * r.multiple) + '</b><br>' +
       '× size curve ' + (r.size_factor !== undefined ? r.size_factor.toFixed(3) : '—') + ' (TVL ' + money(r.tvl_usd) + ' vs $100M reference; fitted slope ' + (r.size_slope !== undefined ? r.size_slope.toFixed(3) : '—') + ' — big protocols price cheaper per dollar locked) = <b>' + money(r.tvl_usd * (r.effective_multiple !== undefined ? r.effective_multiple : r.multiple)) + '</b><br>' +
-      '× growth ' + r.growth_multiplier.toFixed(4) + ' (7d ' + (r.change_7d === null ? 'not reported' : r.change_7d.toFixed(1) + '%') + ')<br>' +
+      (r.growth_multiplier !== 1 ? '× growth ' + r.growth_multiplier.toFixed(4) + ' (7d ' + (r.change_7d === null ? 'not reported' : r.change_7d.toFixed(1) + '%') + ')<br>' : '') +
       '× momentum ' + r.momentum_multiplier.toFixed(4) + ' (' + signedMoney(r.dollar_change_7d).replace(/<[^>]+>/g, '') + ' moved in 7 days)<br>' +
       '= gross value <b>' + money(gross) + '</b><br>' +
       '× launch odds ' + oddsPct(r.odds) + ' (' + esc(peers) + ')<br>' +
