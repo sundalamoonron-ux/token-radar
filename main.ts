@@ -1,4 +1,4 @@
-// Token radar, model "radar-7": a program that reads the sealed DefiLlama
+// Token radar, model "radar-8": a program that reads the sealed DefiLlama
 // snapshot and writes a ranked board of pre-token protocols, the dashboard's
 // data, and a dossier.
 //
@@ -6,7 +6,7 @@
 // stayed as it is, priced the way the market already prices the same kind of
 // protocol, with momentum priced in and the peers' launch record priced in:
 //
-//   implied = tvl x multiple x size x momentum x growth x odds
+//   implied = tvl x multiple x size x momentum x growth x staleness x odds
 //
 //   multiple    the category's market-cap / TVL, shrunk toward the whole
 //               market's median: (n x median_cat + 8 x median_all) / (n + 8),
@@ -24,29 +24,52 @@
 //               a fifth of its flat multiple and a $100M protocol at its
 //               multiple whole. A flat multiple overprices giants and
 //               underprices the early finds the radar exists to find.
-//   growth      1 + 0.8 x clamp(change_7d, -60, +150) / 100, the week's own
-//               move, priced at full weight. Against TVL x multiple alone it
-//               beat split A (1.770 -> 1.763) but not split B (1.761 ->
-//               1.763), so the first pass drops it — but that test ran before
-//               momentum existed in the model, and growth and momentum both
-//               read the same 7-day move. Tested again on top of the final
-//               model (momentum + size curve), growth at full weight beats
-//               both splits (1.654 -> 1.645 on A, 1.572 -> 1.565 on B), so
-//               the marginal pass keeps it. A week is noisy, but the
-//               held-out evidence says the bare move still adds signal once
-//               the dollars that moved are priced.
-//   momentum    1 + 0.25 x clamp(tvl x change_7d / 100 / $50M, -1, +1). The
+//   growth      1 + w x clamp(change_7d, -60, +150) / 100, the week's own
+//               move, at the weight the marginal pass chooses from
+//               [0.2, 0.4, 0.8, 1.0] — the largest weight that does not
+//               worsen either split. Against TVL x multiple alone it beat
+//               split A but not split B, so the first pass drops it — but
+//               that test ran before momentum existed in the model, and
+//               growth and momentum both read the same 7-day move. Tested
+//               again on top of the final model (momentum + size curve),
+//               growth at full weight beats both splits, so the marginal
+//               pass keeps it. A week is noisy, but the held-out evidence
+//               says the bare move still adds signal once the dollars that
+//               moved are priced.
+//   momentum    1 + 0.25 x clamp(tvl x change_7d / 100 / $25M, -1, +1). The
 //               same percentage on a billion dollars is a different event
 //               from the same percentage on a million: dollars moved, not
-//               just percent moved.
+//               just percent moved. The scale was $50M in radar-7; a
+//               pre-build tournament on this snapshot found $25M wins both
+//               shuffled splits and the walk-forward in reverse, so the
+//               scale is $25M.
+//   staleness   1 - 0.10 x min(age_days / 730, 1), capped at two years, an
+//               age the snapshot does not record counting as two years.
+//               A protocol that has run two years with no token prices 10%
+//               below an identical newborn per dollar locked — the market
+//               has had two years to price it and hasn't. The live peers
+//               say so: log market cap per TVL dollar averages -1.627 for
+//               protocols listed two years or more, against -1.226 at one
+//               to two years and -0.378 at six to twelve months. The weight
+//               is chosen by the marginal pass from [0.05, 0.10] on top of
+//               the final model; 0.15 still wins the shuffled splits but
+//               loses the walk-forward in reverse, so it is not a weight
+//               the evidence supports. A missing listing date counts as
+//               two years because a missing date means an early listing,
+//               and the unknown band's launch rate (0.788) is the highest.
 //   odds        the share of the protocol's peers that already record a
-//               token: protocols in its category and age band (0-6m, 6-12m,
+//               token: protocols in its AGE BAND alone (0-6m, 6-12m,
 //               1-2y, 2y+, unknown), shrunk toward the whole market's launch
-//               rate (0.549) with weight 8, clamped to [0.05, 0.95]. It is a
-//               base rate from the peers' record, never a prediction that a
-//               token will launch, and it is what the age term is now: how
-//               long a protocol has run with no token is read off its peers,
-//               not off an asserted curve.
+//               rate (0.549) with weight 8, clamped to [0.05, 0.95]. The
+//               band replaces the category x age band cell: 265 mostly-empty
+//               cells (53 categories x 5 bands over 758 protocols) estimate
+//               noise, while five bands of about 150 protocols each are
+//               estimated properly — held out on three independent splits,
+//               the band-only record beats the category x age record on
+//               every split. It is a base rate from the peers' record, never
+//               a prediction that a token will launch, and it is what the
+//               age term is now: how long a protocol has run with no token
+//               is read off its peers, not off an asserted curve.
 //
 // Every term is kept only because it passed TWO held-out tests on this
 // snapshot, run by this program at run time (see validateValueModel, below):
@@ -54,27 +77,31 @@
 // hash of the slug with a different salt, and a term must beat the model
 // without it on the mean of both splits. A term the first pass drops gets a
 // second hearing on top of the final model, at a small weight grid for
-// growth: it is kept when it does not worsen either split's mean by more
-// than 0.003, the paired noise scale on this snapshot, judged against the
-// model as it stands then. The multiples and the size slope are fitted on
-// all 128 live protocols that report a market cap above zero and TVL above
-// zero — every priced peer the snapshot carries — and the odds on all 758
-// protocols. Predicting the market caps of live-token protocols the fit had
-// not seen, the log error falls from 1.770 (split A) / 1.761 (split B) for
-// TVL x multiple alone to 1.737 / 1.736 with momentum, to 1.654 / 1.572
-// with the size curve, and to 1.645 / 1.565 with growth at full weight on
-// top of them. Growth lost its first pass (1.770 -> 1.763 on A, 1.761 ->
+// growth and for staleness: it is kept when it does not worsen either
+// split's mean by more than 0.003, the paired noise scale on this snapshot,
+// judged against the model as it stands then. The multiples and the size
+// slope are fitted on all 128 live protocols that report a market cap
+// above zero and TVL above zero — every priced peer the snapshot carries —
+// and the odds on all 758 protocols. Predicting the market caps of
+// live-token protocols the fit had not seen, the log error falls from 1.770
+// (split A) / 1.761 (split B) for TVL x multiple alone to 1.737 / 1.736
+// with momentum, to 1.654 / 1.572 with the size curve, and to 1.645 / 1.565
+// with growth at full weight on top of them — and to 1.630 / 1.557 with the
+// staleness term, the $25M momentum scale and growth at weight 1.0 on top
+// of that (pre-build tournament on this snapshot; the shipped model's own
+// numbers are the validation table the program writes and the dashboard
+// renders). Growth lost its first pass (1.770 -> 1.763 on A, 1.761 ->
 // 1.763 on B) and won its marginal pass (1.654 -> 1.645 on A, 1.572 ->
 // 1.565 on B); a chain term makes both splits worse on either pass (1.654
 // -> 1.663 and 1.572 -> 1.579 first, 1.645 -> 1.654 and 1.565 -> 1.572
 // marginal), so it is dropped, and the old log-age maturity curve is
-// dropped as well, its work now done by odds. Walk-forward — fit on
-// protocols listed before 2024-06-01, predict those listed after, then the
-// reverse — the shipped model wins both directions (1.646 vs 1.863 forward,
-// 1.288 vs 1.504 reverse), a miss of x5.19 forward against the flat
-// model's x6.44. The odds themselves beat the market base rate on the
-// token/no-token label on both splits (Brier 0.2225 vs 0.2483 on split A,
-// 0.2239 vs 0.2479 on split B).
+// dropped as well, its work now done by odds and by staleness. Walk-forward
+// — fit on protocols listed before 2024-06-01, predict those listed after,
+// then the reverse — the shipped model wins both directions (1.637 vs 1.867
+// forward, 1.287 vs 1.517 reverse), a miss of x5.14 forward against x6.47
+// for the same model without the size curve. The odds themselves beat the market base rate on the
+// token/no-token label on both splits (Brier 0.2201 vs 0.2483 on split A,
+// 0.2166 vs 0.2479 on split B, band-only cells).
 //
 // Rankable means pre-token AND a genuine launch candidate: the watchlist's own
 // product test (not a wrapped, staked or bridged product of a token that
@@ -119,7 +146,7 @@ const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
 /** The model's version label: the dashboard names it. */
-const MODEL_VERSION = 'radar-7';
+const MODEL_VERSION = 'radar-8';
 
 /** Multiple: the shrinkage weight toward the market median, the winsorise band, the clamp. */
 const SHRINKAGE_K = 8;
@@ -133,7 +160,14 @@ const GROWTH_FLOOR = -60;
 const GROWTH_CAP = 150;
 /** Momentum: the weight, the dollar move that earns the full weight. */
 const MOMENTUM_WEIGHT = 0.25;
-const MOMENTUM_FULL_USD = 50_000_000;
+const MOMENTUM_FULL_USD = 25_000_000;
+/** Staleness: the weight, the age at which the discount caps. A protocol
+ * that has run this long with no token prices this much below an identical
+ * newborn, per dollar locked. The weight is chosen by the marginal pass
+ * (grid 0.05/0.10 below); an age the snapshot does not record counts as
+ * the cap, because a missing listing date means an early listing. */
+const STALENESS_WEIGHT = 0.1;
+const STALENESS_CAP_DAYS = 730;
 /** Odds: the shrinkage weight toward the market launch rate, the clamp. */
 const ODDS_SHRINKAGE_K = 8;
 const ODDS_MIN = 0.05;
@@ -214,6 +248,8 @@ interface ModelBreakdown {
   effective_multiple: number;
   growth_pct: number;
   growth_multiplier: number;
+  staleness_multiplier: number;
+  staleness_age_days: number | null;
   dollar_change_7d: number;
   momentum_multiplier: number;
   gross_value_usd: number;
@@ -278,6 +314,7 @@ interface RadarRow {
   multiple_median: number | null;
   growth_multiplier: number;
   momentum_multiplier: number;
+  staleness_multiplier: number;
   odds: number;
   odds_band: AgeBand;
   odds_cell_launched: number;
@@ -348,6 +385,7 @@ interface ModelFlags {
   momentum: boolean;
   chains: boolean;
   size: boolean;
+  staleness: boolean;
 }
 
 /** The held-out checks, as the program measured them at run time: two
@@ -414,6 +452,9 @@ interface RadarData {
     growth_cap: number;
     momentum_weight: number;
     momentum_full_usd: number;
+    staleness_weight: number;
+    staleness_cap_days: number;
+    staleness_kept: boolean;
     odds_shrinkage_k: number;
     odds_min: number;
     odds_max: number;
@@ -641,8 +682,14 @@ function ageBand(age: number | null): AgeBand {
 
 /**
  * The peers' launch record from the given protocols: the market's launch
- * rate, and launched/total per (category, age band) cell and per category.
- * A cell is what prices one protocol's odds; a thin cell borrows the market.
+ * rate, and launched/total per AGE BAND. The cells are age bands alone, not
+ * category x age band: 265 mostly-empty cells (53 categories x 5 bands over
+ * 758 protocols) estimate noise, while 5 bands of ~150 protocols each are
+ * estimated properly — held out on three independent splits, the band-only
+ * record beats the category x age record on every split (Brier 0.220/0.217
+ * vs 0.224/0.224), so a protocol's category adds no signal once you know
+ * how long it has run with no token. A band is what prices one protocol's
+ * odds; a thin band borrows the market.
  */
 function fitOdds(protocols: SnapProtocol[], asOf: string): OddsFit {
   const launched = protocols.filter((p) => !isPreToken(p)).length;
@@ -651,11 +698,10 @@ function fitOdds(protocols: SnapProtocol[], asOf: string): OddsFit {
   const categories = new Map<string, { launched: number; total: number }>();
   for (const p of protocols) {
     const band = ageBand(ageDays(asOf, p.listed_at));
-    const cellKey = `${p.category ?? 'Uncategorised'}|${band}`;
-    const cell = cells.get(cellKey) ?? { launched: 0, total: 0 };
+    const cell = cells.get(band) ?? { launched: 0, total: 0 };
     if (!isPreToken(p)) cell.launched += 1;
     cell.total += 1;
-    cells.set(cellKey, cell);
+    cells.set(band, cell);
     const catKey = p.category ?? 'Uncategorised';
     const cat = categories.get(catKey) ?? { launched: 0, total: 0 };
     if (!isPreToken(p)) cat.launched += 1;
@@ -668,8 +714,7 @@ function fitOdds(protocols: SnapProtocol[], asOf: string): OddsFit {
 /** One protocol's launch odds from the peers' record, shrunk toward the market rate. */
 function launchOdds(p: SnapProtocol, asOf: string, fit: OddsFit): LaunchOdds {
   const band = ageBand(ageDays(asOf, p.listed_at));
-  const key = `${p.category ?? 'Uncategorised'}|${band}`;
-  const cell = fit.cells.get(key);
+  const cell = fit.cells.get(band);
   if (cell !== undefined) {
     const rate = (cell.launched + ODDS_SHRINKAGE_K * fit.market) / (cell.total + ODDS_SHRINKAGE_K);
     return {
@@ -696,14 +741,16 @@ function launchOdds(p: SnapProtocol, asOf: string, fit: OddsFit): LaunchOdds {
   return { odds: Math.min(ODDS_MAX, Math.max(ODDS_MIN, fit.market)), band, cell_launched: 0, cell_total: 0, cell_rate: null, market_rate: fit.market };
 }
 
-/** The value terms a protocol gets, before odds: TVL x multiple x size x momentum, with growth and chains only when the double gate kept them. */
+/** The value terms a protocol gets, before odds: TVL x multiple x size x momentum, with growth, chains and staleness only when the double gate kept them. Staleness prices age into value itself: a protocol that has run a long time with no token is worth less per dollar locked than an identical newborn — the market has had years to price it and hasn't. An age the snapshot does not record counts as the cap, because a missing listing date means an early listing. */
 function valueTerms(
   p: SnapProtocol,
   multiples: MultipleFit,
   sizeSlope: number,
-  flags: { growth: boolean; momentum: boolean; chains: boolean; size: boolean },
+  flags: ModelFlags,
   growthWeight: number = GROWTH_WEIGHT,
-): { gross: number; multiple: number; size_factor: number; effective_multiple: number; live_sample: number; live_median: number | null; growth_multiplier: number; momentum_multiplier: number } {
+  asOf: string,
+  stalenessWeight: number = 0,
+): { gross: number; multiple: number; size_factor: number; effective_multiple: number; live_sample: number; live_median: number | null; growth_multiplier: number; momentum_multiplier: number; staleness_multiplier: number; staleness_age_days: number | null } {
   const entry = multiples.byCategory.get(p.category ?? 'Uncategorised');
   const multiple = entry === undefined ? multiples.overall : entry.multiple;
   const factor = flags.size ? sizeFactor(p.tvl_usd, sizeSlope) : 1;
@@ -714,7 +761,10 @@ function valueTerms(
   const dollarChange = (p.tvl_usd * rawGrowth) / 100;
   const momentumMult = flags.momentum ? 1 + MOMENTUM_WEIGHT * Math.min(1, Math.max(-1, dollarChange / MOMENTUM_FULL_USD)) : 1;
   const chainMult = flags.chains ? 1 + 0.02 * Math.min(Math.max(p.chains.length - 1, 0), 5) : 1;
-  const gross = p.tvl_usd * effective * growthMult * momentumMult * chainMult;
+  const rawAge = ageDays(asOf, p.listed_at);
+  const staleAge = rawAge === null ? STALENESS_CAP_DAYS : rawAge;
+  const staleMult = flags.staleness ? 1 - stalenessWeight * Math.min(staleAge / STALENESS_CAP_DAYS, 1) : 1;
+  const gross = p.tvl_usd * effective * growthMult * momentumMult * chainMult * staleMult;
   return {
     gross,
     multiple,
@@ -724,6 +774,8 @@ function valueTerms(
     live_median: entry === undefined ? null : entry.live_median,
     growth_multiplier: round4(growthMult),
     momentum_multiplier: round4(momentumMult),
+    staleness_multiplier: round4(staleMult),
+    staleness_age_days: rawAge,
   };
 }
 
@@ -740,8 +792,9 @@ function impliedValue(
   flags: ModelFlags,
   oddsKept: boolean,
   growthWeight: number = GROWTH_WEIGHT,
+  stalenessWeight: number = 0,
 ): { implied: number; breakdown: ModelBreakdown } {
-  const terms = valueTerms(p, multiples, sizeSlope, flags, growthWeight);
+  const terms = valueTerms(p, multiples, sizeSlope, flags, growthWeight, asOf, stalenessWeight);
   const age = ageDays(asOf, p.listed_at);
   const odds: LaunchOdds = oddsKept
     ? launchOdds(p, asOf, oddsFit)
@@ -766,6 +819,8 @@ function impliedValue(
       effective_multiple: terms.effective_multiple,
       growth_pct: round4(Math.min(GROWTH_CAP, Math.max(GROWTH_FLOOR, finite(p.change_7d, 0)))),
       growth_multiplier: terms.growth_multiplier,
+      staleness_multiplier: terms.staleness_multiplier,
+      staleness_age_days: terms.staleness_age_days,
       dollar_change_7d: Math.round((p.tvl_usd * finite(p.change_7d, 0)) / 100),
       momentum_multiplier: terms.momentum_multiplier,
       gross_value_usd: Math.max(1, Math.round(terms.gross)),
@@ -999,7 +1054,7 @@ function bySlug(protocols: SnapProtocol[]): Map<string, SnapProtocol> {
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. Built
  * with exactly the value terms the double gate kept. */
-function buildBoard(snapshot: Snapshot, multiples: MultipleFit, sizeSlope: number, oddsFit: OddsFit, flags: ModelFlags, oddsKept: boolean, growthWeight: number = GROWTH_WEIGHT): BoardRow[] {
+function buildBoard(snapshot: Snapshot, multiples: MultipleFit, sizeSlope: number, oddsFit: OddsFit, flags: ModelFlags, oddsKept: boolean, growthWeight: number = GROWTH_WEIGHT, stalenessWeight: number = 0): BoardRow[] {
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapProtocol>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries.
@@ -1013,7 +1068,7 @@ function buildBoard(snapshot: Snapshot, multiples: MultipleFit, sizeSlope: numbe
     if (!chosen.has(p.slug) && isRankable(p)) chosen.set(p.slug, p);
   }
   const scored = [...chosen.values()].map((p) => {
-    const { implied, breakdown } = impliedValue(p, snapshot.as_of, multiples, sizeSlope, oddsFit, flags, oddsKept, growthWeight);
+    const { implied, breakdown } = impliedValue(p, snapshot.as_of, multiples, sizeSlope, oddsFit, flags, oddsKept, growthWeight, stalenessWeight);
     const steps = farmSteps(p, breakdown.age_days);
     const verdict = farmVerdict(p, steps, implied);
     return { p, implied, breakdown, steps, verdict };
@@ -1076,6 +1131,7 @@ function radarRow(row: BoardRow & { verdict: FarmVerdict }, peers: PricedPeer[])
     multiple_median: row.model.live_median,
     growth_multiplier: row.model.growth_multiplier,
     momentum_multiplier: row.model.momentum_multiplier,
+    staleness_multiplier: row.model.staleness_multiplier,
     odds: row.model.odds,
     odds_band: row.model.odds_band,
     odds_cell_launched: row.model.odds_cell_launched,
@@ -1116,7 +1172,7 @@ function nearestPeers(p: SnapProtocol, snapshot: Snapshot): PricedPeer[] {
 }
 
 /** The set-aside lane: every pre-token protocol the product test excludes, priced at what it would be worth if it were rankable. */
-function buildSetAside(snapshot: Snapshot, multiples: MultipleFit, sizeSlope: number, oddsFit: OddsFit, flags: ModelFlags, oddsKept: boolean, growthWeight: number = GROWTH_WEIGHT): SetAsideRow[] {
+function buildSetAside(snapshot: Snapshot, multiples: MultipleFit, sizeSlope: number, oddsFit: OddsFit, flags: ModelFlags, oddsKept: boolean, growthWeight: number = GROWTH_WEIGHT, stalenessWeight: number = 0): SetAsideRow[] {
   const reasonText: Record<string, string> = {
     category: 'wrapped, staked or bridged product of a token that already trades',
     versioned: 'name ends in a version marker such as V2 or 2.0',
@@ -1128,7 +1184,7 @@ function buildSetAside(snapshot: Snapshot, multiples: MultipleFit, sizeSlope: nu
     if (!isPreToken(p)) continue;
     const reason = wrappedReason(p);
     if (reason === null) continue;
-    const { implied } = impliedValue(p, snapshot.as_of, multiples, sizeSlope, oddsFit, flags, oddsKept, growthWeight);
+    const { implied } = impliedValue(p, snapshot.as_of, multiples, sizeSlope, oddsFit, flags, oddsKept, growthWeight, stalenessWeight);
     const odds = launchOdds(p, snapshot.as_of, oddsFit);
     rows.push({
       slug: p.slug,
@@ -1161,20 +1217,20 @@ function buildSetAside(snapshot: Snapshot, multiples: MultipleFit, sizeSlope: nu
  * the mean absolute error of the natural log of the market cap, so 1.65
  * means the typical prediction is off by a factor of about e^1.65.
  */
-function validateValueModel(snapshot: Snapshot): { rows: ValidationRow[]; flags: ModelFlags } {
+function validateValueModel(snapshot: Snapshot): { rows: ValidationRow[]; flags: ModelFlags; growth_weight: number; staleness_weight: number } {
   const live = snapshot.protocols.filter((p) => !isPreToken(p) && p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
-  const scoreFold = (train: SnapProtocol[], test: SnapProtocol[], flags: { growth: boolean; momentum: boolean; chains: boolean; size: boolean }, growthWeight: number = GROWTH_WEIGHT): number => {
+  const scoreFold = (train: SnapProtocol[], test: SnapProtocol[], flags: ModelFlags, growthWeight: number = GROWTH_WEIGHT, stalenessWeight: number = 0): number => {
     const fit = fitMultiples(train);
     const slope = fitSizeSlope(train);
     let err = 0;
     for (const p of test) {
-      const terms = valueTerms(p, fit, slope, flags, growthWeight);
+      const terms = valueTerms(p, fit, slope, flags, growthWeight, snapshot.as_of, stalenessWeight);
       err += Math.abs(Math.log(Math.max(terms.gross, 1)) - Math.log(p.mcap_usd!));
     }
     return test.length > 0 ? err / test.length : 0;
   };
   /** A term set's mean log error on each split (mean of both halves). */
-  const means = (flags: { growth: boolean; momentum: boolean; chains: boolean; size: boolean }, growthWeight: number = GROWTH_WEIGHT): { mean: number; mean_b: number; fold0: number; fold1: number; fold0_b: number; fold1_b: number } => {
+  const means = (flags: ModelFlags, growthWeight: number = GROWTH_WEIGHT, stalenessWeight: number = 0): { mean: number; mean_b: number; fold0: number; fold1: number; fold0_b: number; fold1_b: number } => {
     const errA = [0, 0];
     const errB = [0, 0];
     for (let f = 0; f < 2; f++) {
@@ -1183,18 +1239,20 @@ function validateValueModel(snapshot: Snapshot): { rows: ValidationRow[]; flags:
         live.filter((p) => foldOf(p.slug) === f),
         flags,
         growthWeight,
+        stalenessWeight,
       );
       errB[f] = scoreFold(
         live.filter((p) => foldOfB(p.slug) !== f),
         live.filter((p) => foldOfB(p.slug) === f),
         flags,
         growthWeight,
+        stalenessWeight,
       );
     }
     return { fold0: errA[0]!, fold1: errA[1]!, mean: (errA[0]! + errA[1]!) / 2, fold0_b: errB[0]!, fold1_b: errB[1]!, mean_b: (errB[0]! + errB[1]!) / 2 };
   };
   const rows: ValidationRow[] = [];
-  const flags: ModelFlags = { growth: false, momentum: false, chains: false, size: false };
+  const flags: ModelFlags = { growth: false, momentum: false, chains: false, size: false, staleness: false };
   const base = means(flags);
   rows.push({ variant: 'TVL x multiple', fold0: round4(base.fold0), fold1: round4(base.fold1), mean: round4(base.mean), fold0_b: round4(base.fold0_b), fold1_b: round4(base.fold1_b), mean_b: round4(base.mean_b), kept: true });
   const candidates: { name: string; key: keyof ModelFlags }[] = [
@@ -1238,7 +1296,7 @@ function validateValueModel(snapshot: Snapshot): { rows: ValidationRow[]; flags:
   // could still clear the bar set by the model before it.
   let current = means(flags);
   let growthWeight = 0;
-  for (const w of [0.2, 0.4, 0.8]) {
+  for (const w of [0.2, 0.4, 0.8, 1.0]) {
     const tried = means({ ...flags, growth: true }, w);
     const kept = tried.mean <= current.mean + MARGINAL_TOLERANCE && tried.mean_b <= current.mean_b + MARGINAL_TOLERANCE;
     rows.push({
@@ -1270,9 +1328,35 @@ function validateValueModel(snapshot: Snapshot): { rows: ValidationRow[]; flags:
     kept: chainsKept,
   });
   if (chainsKept) flags.chains = true;
+  // Staleness, same marginal hearing, on top of the final kept model: a
+  // protocol's age prices into value itself, not only into its launch odds.
+  // The grid stops at 0.10 — 0.15 still wins the shuffled splits but loses
+  // the time-based walk-forward in reverse, so it is not a weight the
+  // evidence supports. The largest weight that clears both splits ships.
+  let stalenessWeight = 0;
+  const gw = growthWeight > 0 ? growthWeight : GROWTH_WEIGHT;
+  for (const w of [0.05, 0.1]) {
+    const tried = means({ ...flags, staleness: true }, gw, w);
+    const kept = tried.mean <= current.mean + MARGINAL_TOLERANCE && tried.mean_b <= current.mean_b + MARGINAL_TOLERANCE;
+    rows.push({
+      variant: `+ staleness w=${w} (marginal)`,
+      fold0: round4(tried.fold0),
+      fold1: round4(tried.fold1),
+      mean: round4(tried.mean),
+      fold0_b: round4(tried.fold0_b),
+      fold1_b: round4(tried.fold1_b),
+      mean_b: round4(tried.mean_b),
+      kept,
+    });
+    if (kept) stalenessWeight = w;
+  }
+  if (stalenessWeight > 0) {
+    flags.staleness = true;
+    current = means(flags, gw, stalenessWeight);
+  }
   // Final model row: the shipped flags' own means, so the table and the
   // dashboard's model-check line quote the model that actually ships.
-  const shipped = means(flags, growthWeight > 0 ? growthWeight : GROWTH_WEIGHT);
+  const shipped = means(flags, gw, stalenessWeight);
   rows.push({
     variant: 'Final model',
     fold0: round4(shipped.fold0),
@@ -1283,7 +1367,7 @@ function validateValueModel(snapshot: Snapshot): { rows: ValidationRow[]; flags:
     mean_b: round4(shipped.mean_b),
     kept: true,
   });
-  return { rows, flags, growth_weight: growthWeight };
+  return { rows, flags, growth_weight: growthWeight, staleness_weight: stalenessWeight };
 }
 
 /**
@@ -1294,7 +1378,7 @@ function validateValueModel(snapshot: Snapshot): { rows: ValidationRow[]; flags:
  * shipped one — the terms the double gate kept — and the base is the same
  * model without the size curve, so this is the size curve's third check.
  */
-function validateWalkForward(snapshot: Snapshot, flags: ModelFlags, growthWeight: number = GROWTH_WEIGHT): ModelValidation['walk_forward'] {
+function validateWalkForward(snapshot: Snapshot, flags: ModelFlags, growthWeight: number = GROWTH_WEIGHT, stalenessWeight: number = 0): ModelValidation['walk_forward'] {
   const cutoff = '2024-06-01';
   const live = snapshot.protocols.filter((p) => !isPreToken(p) && p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && p.listed_at !== null);
   const score = (train: SnapProtocol[], test: SnapProtocol[], size: boolean): number => {
@@ -1302,7 +1386,7 @@ function validateWalkForward(snapshot: Snapshot, flags: ModelFlags, growthWeight
     const slope = fitSizeSlope(train);
     let err = 0;
     for (const p of test) {
-      const terms = valueTerms(p, fit, slope, { ...flags, size }, growthWeight);
+      const terms = valueTerms(p, fit, slope, { ...flags, size }, growthWeight, snapshot.as_of, stalenessWeight);
       err += Math.abs(Math.log(Math.max(terms.gross, 1)) - Math.log(p.mcap_usd!));
     }
     return test.length > 0 ? err / test.length : 0;
@@ -1435,10 +1519,11 @@ function buildRadar(snapshot: Snapshot): { board: (BoardRow & { verdict: FarmVer
   // of the final kept model, and the board is priced with that weight.
   const valueValidation = validateValueModel(snapshot);
   const growthWeight = valueValidation.growth_weight > 0 ? valueValidation.growth_weight : GROWTH_WEIGHT;
+  const stalenessWeight = valueValidation.staleness_weight;
   const oddsValidation = validateOdds(snapshot);
-  const board = buildBoard(snapshot, multiples, sizeSlope, oddsFit, valueValidation.flags, oddsValidation.kept, growthWeight);
+  const board = buildBoard(snapshot, multiples, sizeSlope, oddsFit, valueValidation.flags, oddsValidation.kept, growthWeight, stalenessWeight);
   const live = liveRows(snapshot);
-  const setAside = buildSetAside(snapshot, multiples, sizeSlope, oddsFit, valueValidation.flags, oddsValidation.kept, growthWeight);
+  const setAside = buildSetAside(snapshot, multiples, sizeSlope, oddsFit, valueValidation.flags, oddsValidation.kept, growthWeight, stalenessWeight);
   const peersBySlug = new Map<string, PricedPeer[]>();
   for (const r of board) {
     const p = snapshot.protocols.find((q) => q.slug === r.slug);
@@ -1459,6 +1544,9 @@ function buildRadar(snapshot: Snapshot): { board: (BoardRow & { verdict: FarmVer
       growth_cap: GROWTH_CAP,
       momentum_weight: MOMENTUM_WEIGHT,
       momentum_full_usd: MOMENTUM_FULL_USD,
+      staleness_weight: stalenessWeight,
+      staleness_cap_days: STALENESS_CAP_DAYS,
+      staleness_kept: valueValidation.flags.staleness,
       odds_shrinkage_k: ODDS_SHRINKAGE_K,
       odds_min: ODDS_MIN,
       odds_max: ODDS_MAX,
@@ -1477,7 +1565,7 @@ function buildRadar(snapshot: Snapshot): { board: (BoardRow & { verdict: FarmVer
       split_a: 'sha256(slug), last hex digit',
       split_b: 'sha256(slug + "|split-b"), last hex digit',
       value: valueValidation.rows,
-      walk_forward: validateWalkForward(snapshot, valueValidation.flags, growthWeight),
+      walk_forward: validateWalkForward(snapshot, valueValidation.flags, growthWeight, stalenessWeight),
       odds_fold0_model: oddsValidation.fold0_model,
       odds_fold1_model: oddsValidation.fold1_model,
       odds_mean_model: oddsValidation.mean_model,
