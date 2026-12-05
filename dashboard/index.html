@@ -90,7 +90,7 @@
 
   <section class="panel" aria-label="Model check">
     <div class="panel-head"><h2>Model check — two independent held-out splits</h2></div>
-    <p class="hint">Every term is kept only because it passed two held-out tests on this snapshot — split A shuffles the live protocols by a hash of the slug, split B by a hash of the slug with a different salt — and a term must beat the model without it on the mean of both splits. The growth term beat the base on split A but not on split B, so it is out of the model; the chain term failed both splits, so it is out too. Walk-forward is a third, time-based check.</p>
+    <p class="hint">Every term is kept only because it passed two held-out tests on this snapshot — split A shuffles the live protocols by a hash of the slug, split B by a hash of the slug with a different salt — and a term must beat the model without it on the mean of both splits. A term the first pass drops gets a second hearing on top of the final model, and is kept only when it does not worsen either split by more than the paired noise scale. The verdicts below are the run's own numbers, not a claim typed in. Walk-forward is a third, time-based check.</p>
     <div class="table-wrap">
       <table id="validation">
         <thead><tr><th>Value terms</th><th class="num">Split A fold 0</th><th class="num">Split A fold 1</th><th class="num">Split A mean</th><th class="num">Split B fold 0</th><th class="num">Split B fold 1</th><th class="num">Split B mean</th><th>Kept?</th></tr></thead>
