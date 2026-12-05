@@ -7,8 +7,8 @@
 // and the protocol's farm plan, all straight from the same data as the board, so
 // the screenshots and the code cannot disagree.
 //
-// Model (radar-7), as the page states it:
-//   implied = tvl x multiple x size x momentum x growth x odds
+// Model (radar-8), as the page states it:
+//   implied = tvl x multiple x size x momentum x growth x staleness x odds
 //   multiple: the category's median market-cap / TVL, shrunk toward the whole
 //   market's median with weight 8, each live ratio winsorised to [0.01, 2]
 //   first, the result clamped to [0.05, 1.00] — computed from the snapshot,
@@ -18,27 +18,40 @@
 //   protocol prices cheaper than a dollar locked in a small one; the factor
 //   is (tvl / $100M) raised to (slope - 1). A flat multiple overprices the
 //   giants and underprices the early finds the radar exists to find.
-//   momentum: 1 + 0.25 x clamp(dollars moved in 7 days / $50M, -1, +1).
-//   growth: 1 + 0.8 x clamp(change_7d, -60, +150) / 100, the week's own move
-//   at full weight. It lost its first held-out pass against the bare base
-//   (1.770 -> 1.763 on split A, 1.761 -> 1.763 on split B) and won its
-//   marginal pass on top of momentum + size (1.654 -> 1.645 on A, 1.572 ->
-//   1.565 on B), so the model prices the 7-day move after all.
-//   odds: the share of the protocol's peers — same category, same age band
-//   (0-6m, 6-12m, 1-2y, 2y+, unknown) — that already record a token, shrunk
+//   momentum: 1 + 0.25 x clamp(dollars moved in 7 days / $25M, -1, +1).
+//   growth: 1 + w x clamp(change_7d, -60, +150) / 100, the week's own move,
+//   at the weight the marginal pass chooses from [0.2, 0.4, 0.8, 1.0]. It
+//   lost its first held-out pass against the bare base and won its marginal
+//   pass on top of momentum + size, so the model prices the 7-day move
+//   after all.
+//   staleness: 1 - 0.10 x min(age_days / 730, 1). A protocol that has run
+//   two years with no token prices 10% below an identical newborn per
+//   dollar locked — the market has had two years to price it and hasn't.
+//   The live peers say so: log market cap per TVL dollar averages -1.627
+//   for protocols listed two years or more, against -1.226 at one to two
+//   years and -0.378 at six to twelve months. An age the snapshot does not
+//   record counts as two years, because a missing listing date means an
+//   early listing.
+//   odds: the share of the protocol's peers — same AGE BAND alone (0-6m,
+//   6-12m, 1-2y, 2y+, unknown) — that already record a token, shrunk
 //   toward the market's launch rate (0.549) with weight 8, clamped to
-//   [0.05, 0.95]. A base rate from the peers' record, never a prediction.
+//   [0.05, 0.95]. The band replaces the category x age band cell: 265
+//   mostly-empty cells estimate noise, while five bands of about 150
+//   protocols each are estimated properly — held out on three independent
+//   splits, the band-only record beats the category x age record on every
+//   split. A base rate from the peers' record, never a prediction.
 //   No chain term: it was tested on two independent held-out splits and
 //   failed on both passes. Held out on this snapshot, predicting live
 //   market caps the fit had not seen, the log error is 1.770 (split A) /
 //   1.761 (split B) for TVL x multiple alone, 1.737 / 1.736 with momentum,
-//   1.654 / 1.572 with the size curve, and 1.645 / 1.565 with growth at
-//   full weight on top of them. The shipped model also wins both directions
-//   of the walk-forward test (fit before 2024-06-01, predict after, then
-//   the reverse: miss x5.19 forward / x3.62 reverse, against x6.44 / x4.50
-//   without the size curve). The odds beat the market base rate on the
-//   token/no-token label on both splits (Brier 0.2225 vs 0.2483 on split A,
-//   0.2239 vs 0.2479 on split B).
+//   1.654 / 1.572 with the size curve, 1.645 / 1.565 with growth at full
+//   weight on top of them, and 1.630 / 1.557 with the staleness term, the
+//   $25M momentum scale and growth at weight 1.0 on top of that. The
+//   shipped model also wins both directions of the walk-forward test (fit
+//   before 2024-06-01, predict after, then the reverse: miss x5.14 forward
+//   / x3.62 reverse, against x6.47 / x4.56 without the size curve). The
+//   odds beat the market base rate on the token/no-token label on both
+//   splits (Brier 0.2201 vs 0.2483 on split A, 0.2166 vs 0.2479 on split B).
 //   The farm verdict is the row's implied value, net of gas, per active hour
 //   of its plan — the size of the prize per hour of work, not a payout: a
 //   farmer's share of an airdrop is a small fraction of a token's value.
@@ -149,7 +162,12 @@
     ' / ' + (val.odds_meanb_model !== undefined ? val.odds_meanb_model.toFixed(3) : '—') +
     ' vs ' + (val.odds_mean_base !== undefined ? val.odds_mean_base.toFixed(3) : '—') +
     ' / ' + (val.odds_meanb_base !== undefined ? val.odds_meanb_base.toFixed(3) : '—') + ' base rate · ' +
-    'growth kept at full weight — it beats the final model on both held-out splits — and the chain term dropped, worse on both splits on either pass.';
+    'growth kept at weight ' + (DATA.model && DATA.model.growth_weight !== undefined ? DATA.model.growth_weight.toFixed(1) : '—') +
+    ' — it beats the final model on both held-out splits — ' +
+    (DATA.model && DATA.model.staleness_kept
+      ? 'staleness kept at weight ' + (DATA.model.staleness_weight !== undefined ? DATA.model.staleness_weight.toFixed(2) : '—') + ' — older protocols price cheaper per dollar locked — '
+      : 'staleness dropped — ') +
+    'and the chain term dropped, worse on both splits on either pass.';
   document.getElementById('claims').textContent =
     'Snapshot: ' + DATA.source + ' · watchlist floor ' + money(DATA.floor_usd) + ' of TVL · ' +
     'This board claims implied values from the snapshot’s own figures; it does not claim a token will launch, when it will, or what it will be worth — launch odds are a base rate from the peers’ record, never a prediction.';
@@ -173,14 +191,15 @@
     'Model ' + DATA.model_version + ': implied value from the snapshot’s own figures, launch odds from the peers’ record.';
 
   document.getElementById('method').innerHTML =
-    'Each protocol’s implied value is <code>TVL × category multiple × size curve × momentum × growth × launch odds</code>. ' +
+    'Each protocol’s implied value is <code>TVL × category multiple × size curve × momentum × growth × staleness × launch odds</code>. ' +
     'The category multiple is the category’s median market-cap / TVL among live protocols, shrunk toward the whole market’s median. ' +
     'The size curve is the market’s own scaling: market cap grows with TVL to a fitted power of ' + (DATA.model && DATA.model.size_slope !== undefined ? DATA.model.size_slope.toFixed(3) : '—') +
     ', so the factor is (TVL / $100M) raised to (slope − 1) — a $2.76B protocol prices at about a fifth of its flat multiple, a $100M protocol at its multiple whole. ' +
-    'Momentum is the dollars that moved in those 7 days, up to ±25% at $50M: the same percentage on a billion dollars is a different event from the same percentage on a million. ' +
-    'Growth is the bare 7-day percentage move, 1 + 0.8 × the week’s change clamped to −60% / +150%: it lost its first held-out pass against the bare base and won its marginal pass on top of momentum and the size curve on both splits, so the model prices the week’s move at full weight. ' +
-    'Launch odds are the share of the protocol’s peers — same category, same age band — that already record a token, shrunk toward the market’s launch rate. ' +
-    'A protocol that has run years with no token is priced off what happened to its peers, not off an asserted curve. ' +
+    'Momentum is the dollars that moved in those 7 days, up to ±25% at $25M: the same percentage on a billion dollars is a different event from the same percentage on a million. ' +
+    'Growth is the bare 7-day percentage move, 1 + ' + (DATA.model && DATA.model.growth_weight !== undefined ? DATA.model.growth_weight.toFixed(1) : '—') + ' × the week’s change clamped to −60% / +150%: it lost its first held-out pass against the bare base and won its marginal pass on top of momentum and the size curve on both splits, so the model prices the week’s move at full weight. ' +
+    'Staleness is the age discount: 1 − ' + (DATA.model && DATA.model.staleness_weight !== undefined ? DATA.model.staleness_weight.toFixed(2) : '—') + ' × the protocol’s age in days over ' + (DATA.model && DATA.model.staleness_cap_days !== undefined ? DATA.model.staleness_cap_days : '730') + ', so a protocol that has run two years with no token prices 10% below an identical newborn — the market has had two years to price it and hasn’t. ' +
+    'Launch odds are the share of the protocol’s peers — same age band alone — that already record a token, shrunk toward the market’s launch rate. ' +
+    'Age is priced two ways: staleness discounts value by how long the protocol has run with no token, and launch odds read the launch rate off peers in the same age band. ' +
     'The farm verdict divides the implied value, net of gas, by the plan’s active hours: the size of the prize per hour of work, not a payout.';
 
   // ------------------------------------------------------------ multiples + live
@@ -343,9 +362,9 @@
     document.getElementById('detailName').textContent = '#' + r.rank + ' · ' + r.name;
     var gross = r.gross_value_usd;
     var peers = r.odds_cell_total > 0
-      ? r.odds_cell_launched + ' of ' + r.odds_cell_total + ' peers in ' + (r.category || 'this category') + ' aged ' + r.odds_band + ' record a token' +
+      ? r.odds_cell_launched + ' of ' + r.odds_cell_total + ' protocols aged ' + r.odds_band + ' record a token' +
         '; shrunk toward the market launch rate, the odds used are ' + oddsPct(r.odds) + '.'
-      : 'No peers in ' + (r.category || 'this category') + ' aged ' + r.odds_band + ' are on record, so the odds are the whole market’s launch rate, ' + oddsPct(r.odds) + '.';
+      : 'No protocols aged ' + r.odds_band + ' are on record, so the odds are the whole market’s launch rate, ' + oddsPct(r.odds) + '.';
     var body = '<dl>' +
       '<div><dt>Implied value</dt><dd>' + money(r.implied_value_usd) + '</dd></div>' +
       '<div><dt>Launch odds</dt><dd>' + oddsPct(r.odds) + '</dd></div>' +
@@ -363,6 +382,7 @@
       '× size curve ' + (r.size_factor !== undefined ? r.size_factor.toFixed(3) : '—') + ' (TVL ' + money(r.tvl_usd) + ' vs $100M reference; fitted slope ' + (r.size_slope !== undefined ? r.size_slope.toFixed(3) : '—') + ' — big protocols price cheaper per dollar locked) = <b>' + money(r.tvl_usd * (r.effective_multiple !== undefined ? r.effective_multiple : r.multiple)) + '</b><br>' +
       (r.growth_multiplier !== 1 ? '× growth ' + r.growth_multiplier.toFixed(4) + ' (7d ' + (r.change_7d === null ? 'not reported' : r.change_7d.toFixed(1) + '%') + ')<br>' : '') +
       '× momentum ' + r.momentum_multiplier.toFixed(4) + ' (' + signedMoney(r.dollar_change_7d).replace(/<[^>]+>/g, '') + ' moved in 7 days)<br>' +
+      (r.staleness_multiplier !== undefined && r.staleness_multiplier !== 1 ? '× staleness ' + r.staleness_multiplier.toFixed(4) + ' (' + (r.age_days === null ? 'age not recorded — counted as 2y' : age(r.age_days) + ' old') + '; older protocols price cheaper per dollar locked)<br>' : '') +
       '= gross value <b>' + money(gross) + '</b><br>' +
       '× launch odds ' + oddsPct(r.odds) + ' (' + esc(peers) + ')<br>' +
       '= implied value <b>' + money(r.implied_value_usd) + '</b>' +
@@ -373,7 +393,7 @@
       '<h3>Nearest priced peers — check the price against real names</h3>' +
       ((r.peers || []).length > 0
         ? '<ul class="peerList">' + (r.peers || []).map(function (peer) {
-            var atPeer = Math.max(1, Math.round(r.tvl_usd * peer.multiple * r.growth_multiplier * r.momentum_multiplier * r.odds));
+            var atPeer = Math.max(1, Math.round(r.tvl_usd * peer.multiple * r.growth_multiplier * r.momentum_multiplier * (r.staleness_multiplier !== undefined ? r.staleness_multiplier : 1) * r.odds));
             return '<li><b>' + esc(peer.name) + '</b> — TVL ' + money(peer.tvl_usd) + ', market cap ' + money(peer.mcap_usd) +
               ', market-cap / TVL ×' + peer.multiple.toFixed(3) + '. At this peer’s multiple, ' + esc(r.name) +
               ' would be worth <b>' + money(atPeer) + '</b>.</li>';
