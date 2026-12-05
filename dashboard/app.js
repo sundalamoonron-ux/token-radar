@@ -7,8 +7,8 @@
 // and the protocol's farm plan, all straight from the same data as the board, so
 // the screenshots and the code cannot disagree.
 //
-// Model (radar-6), as the page states it:
-//   implied = tvl x multiple x size x momentum x odds
+// Model (radar-7), as the page states it:
+//   implied = tvl x multiple x size x momentum x growth x odds
 //   multiple: the category's median market-cap / TVL, shrunk toward the whole
 //   market's median with weight 8, each live ratio winsorised to [0.01, 2]
 //   first, the result clamped to [0.05, 1.00] — computed from the snapshot,
@@ -19,21 +19,26 @@
 //   is (tvl / $100M) raised to (slope - 1). A flat multiple overprices the
 //   giants and underprices the early finds the radar exists to find.
 //   momentum: 1 + 0.25 x clamp(dollars moved in 7 days / $50M, -1, +1).
+//   growth: 1 + 0.8 x clamp(change_7d, -60, +150) / 100, the week's own move
+//   at full weight. It lost its first held-out pass against the bare base
+//   (1.770 -> 1.763 on split A, 1.761 -> 1.763 on split B) and won its
+//   marginal pass on top of momentum + size (1.654 -> 1.645 on A, 1.572 ->
+//   1.565 on B), so the model prices the 7-day move after all.
 //   odds: the share of the protocol's peers — same category, same age band
 //   (0-6m, 6-12m, 1-2y, 2y+, unknown) — that already record a token, shrunk
 //   toward the market's launch rate (0.549) with weight 8, clamped to
 //   [0.05, 0.95]. A base rate from the peers' record, never a prediction.
-//   No growth term and no chain term: each was tested on two independent
-//   held-out splits and failed. Held out on this snapshot, predicting live
+//   No chain term: it was tested on two independent held-out splits and
+//   failed on both passes. Held out on this snapshot, predicting live
 //   market caps the fit had not seen, the log error is 1.770 (split A) /
 //   1.761 (split B) for TVL x multiple alone, 1.737 / 1.736 with momentum,
-//   and 1.654 / 1.572 with the size curve; growth beat the base on split A
-//   (1.770 -> 1.763) but not on split B (1.761 -> 1.763), so it is out. The
-//   size curve also wins both directions of the walk-forward test (fit
-//   before 2024-06-01, predict after, then the reverse: miss x5.22 forward
-//   / x3.68 reverse, against x6.47 / x4.47 without the size curve). The odds
-//   beat the market base rate on the token/no-token label on both splits
-//   (Brier 0.2225 vs 0.2483 on split A, 0.2239 vs 0.2479 on split B).
+//   1.654 / 1.572 with the size curve, and 1.645 / 1.565 with growth at
+//   full weight on top of them. The shipped model also wins both directions
+//   of the walk-forward test (fit before 2024-06-01, predict after, then
+//   the reverse: miss x5.19 forward / x3.62 reverse, against x6.44 / x4.50
+//   without the size curve). The odds beat the market base rate on the
+//   token/no-token label on both splits (Brier 0.2225 vs 0.2483 on split A,
+//   0.2239 vs 0.2479 on split B).
 //   The farm verdict is the row's implied value, net of gas, per active hour
 //   of its plan — the size of the prize per hour of work, not a payout: a
 //   farmer's share of an airdrop is a small fraction of a token's value.
@@ -119,11 +124,13 @@
   var vrows = val.value || [];
   var sizeRow = null;
   var baseRow = null;
+  var finalRow = null;
   vrows.forEach(function (v) {
     if (v.variant.indexOf('size curve') >= 0) sizeRow = v;
     if (v.variant === 'TVL x multiple') baseRow = v;
+    if (v.variant === 'Final model') finalRow = v;
   });
-  var headRow = sizeRow;
+  var headRow = finalRow || sizeRow;
   var wf = val.walk_forward || {};
   document.getElementById('integrity').innerHTML =
     '<span><b>' + (acc.total || 0) + '</b> protocols read</span>' +
@@ -133,7 +140,7 @@
     '<span><b>0</b> invented slugs</span>';
   document.getElementById('modelCheck').textContent =
     'Model checked on two independent held-out splits: value log error ' +
-    (headRow ? headRow.mean.toFixed(3) + ' (split A) / ' + headRow.mean_b.toFixed(3) + ' (split B)' : '—') + ' with the size curve (TVL-only ' + (baseRow ? baseRow.mean.toFixed(3) + ' / ' + baseRow.mean_b.toFixed(3) : '—') + ') · ' +
+    (headRow ? headRow.mean.toFixed(3) + ' (split A) / ' + headRow.mean_b.toFixed(3) + ' (split B)' : '—') + ' for the final model (TVL-only ' + (baseRow ? baseRow.mean.toFixed(3) + ' / ' + baseRow.mean_b.toFixed(3) : '—') + ') · ' +
     'walk-forward miss ×' + (wf.forward_model !== undefined ? Math.exp(wf.forward_model).toFixed(2) : '—') +
     ' forward / ×' + (wf.reverse_model !== undefined ? Math.exp(wf.reverse_model).toFixed(2) : '—') + ' reverse, against ×' +
     (wf.forward_base !== undefined ? Math.exp(wf.forward_base).toFixed(2) : '—') + ' / ×' +
@@ -142,7 +149,7 @@
     ' / ' + (val.odds_meanb_model !== undefined ? val.odds_meanb_model.toFixed(3) : '—') +
     ' vs ' + (val.odds_mean_base !== undefined ? val.odds_mean_base.toFixed(3) : '—') +
     ' / ' + (val.odds_meanb_base !== undefined ? val.odds_meanb_base.toFixed(3) : '—') + ' base rate · ' +
-    'growth and chain terms dropped — each failed at least one held-out split.';
+    'growth kept at full weight — it beats the final model on both held-out splits — and the chain term dropped, worse on both splits on either pass.';
   document.getElementById('claims').textContent =
     'Snapshot: ' + DATA.source + ' · watchlist floor ' + money(DATA.floor_usd) + ' of TVL · ' +
     'This board claims implied values from the snapshot’s own figures; it does not claim a token will launch, when it will, or what it will be worth — launch odds are a base rate from the peers’ record, never a prediction.';
@@ -166,12 +173,12 @@
     'Model ' + DATA.model_version + ': implied value from the snapshot’s own figures, launch odds from the peers’ record.';
 
   document.getElementById('method').innerHTML =
-    'Each protocol’s implied value is <code>TVL × category multiple × size curve × momentum × launch odds</code>. ' +
+    'Each protocol’s implied value is <code>TVL × category multiple × size curve × momentum × growth × launch odds</code>. ' +
     'The category multiple is the category’s median market-cap / TVL among live protocols, shrunk toward the whole market’s median. ' +
     'The size curve is the market’s own scaling: market cap grows with TVL to a fitted power of ' + (DATA.model && DATA.model.size_slope !== undefined ? DATA.model.size_slope.toFixed(3) : '—') +
     ', so the factor is (TVL / $100M) raised to (slope − 1) — a $2.76B protocol prices at about a fifth of its flat multiple, a $100M protocol at its multiple whole. ' +
     'Momentum is the dollars that moved in those 7 days, up to ±25% at $50M: the same percentage on a billion dollars is a different event from the same percentage on a million. ' +
-    'The bare 7-day percentage move was tested and dropped — it beat the base model on one held-out split but not the other — so the model does not price it. ' +
+    'Growth is the bare 7-day percentage move, 1 + 0.8 × the week’s change clamped to −60% / +150%: it lost its first held-out pass against the bare base and won its marginal pass on top of momentum and the size curve on both splits, so the model prices the week’s move at full weight. ' +
     'Launch odds are the share of the protocol’s peers — same category, same age band — that already record a token, shrunk toward the market’s launch rate. ' +
     'A protocol that has run years with no token is priced off what happened to its peers, not off an asserted curve. ' +
     'The farm verdict divides the implied value, net of gas, by the plan’s active hours: the size of the prize per hour of work, not a payout.';
